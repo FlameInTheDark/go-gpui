@@ -52,7 +52,7 @@ func TestFlexColumn(t *testing.T) {
 	approxF(t, "a.y", la.Y, 0)
 	approxF(t, "b.y", lb.Y, 40)
 	approxF(t, "root.h", tree.Layout(root).Height, 100)
-	// Taffy root rule: auto width defaults to the available width.
+	// Root rule: auto width defaults to the available width.
 	approxF(t, "root.w", tree.Layout(root).Width, 200)
 }
 
@@ -95,7 +95,7 @@ func TestFlexGrow(t *testing.T) {
 	sb.FlexGrow = 3
 	tree.ComputeLayout(root, DefiniteAvailable(200, 10))
 
-	// Free space 100 split 1:3.
+	// Free space 100 split 1: 3.
 	approxF(t, "a.w", tree.Layout(a).Width, 75)
 	approxF(t, "b.w", tree.Layout(b).Width, 125)
 }
@@ -111,7 +111,7 @@ func TestFlexShrink(t *testing.T) {
 	approxF(t, "a.w", tree.Layout(a).Width, 50)
 	approxF(t, "b.w", tree.Layout(b).Width, 50)
 
-	// Shrink 2:1.
+	// Shrink 2: 1.
 	tree2 := NewTree()
 	root2 := tree2.NewNode(DefaultStyle())
 	x := tree2.NewNode(fixedSize(100, 10))
@@ -173,7 +173,7 @@ func TestGap(t *testing.T) {
 	approxF(t, "a.x", tree.Layout(a).X, 0)
 	approxF(t, "b.x", tree.Layout(b).X, 20)
 	approxF(t, "c.x", tree.Layout(c).X, 40)
-	// Root auto width defaults to the available width (taffy ICB rule);
+	// Root auto width defaults to the available width (the layout engine ICB rule);
 	// height is content-based.
 	approxF(t, "root.h", tree.Layout(root).Height, 10)
 }

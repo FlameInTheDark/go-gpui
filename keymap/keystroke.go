@@ -1,4 +1,4 @@
-// Package keymap ports gpui's keystroke and keymap machinery: Keystroke
+// Package keymap implements keystroke and keymap machinery: Keystroke
 // parsing, key contexts, bindings and multi-stroke matching.
 package keymap
 
@@ -176,7 +176,7 @@ func (k Keystroke) FillSpaceChar() Keystroke {
 }
 
 // shouldMatch reports whether a typed keystroke matches a binding keystroke,
-// with the IME-character relaxation from upstream (non-Windows): a typed
+// with the IME-character relaxation from the platform (non-Windows): a typed
 // keystroke with a key_char matches bindings on the character with only
 // control/platform held.
 func (k Keystroke) shouldMatch(target Keystroke, os OS) bool {
@@ -290,8 +290,8 @@ func IsPrintableKey(key string) bool {
 const ExpectedKeystrokeError = "Expected a sequence of modifiers (`ctrl`, `alt`, `shift`, `fn`, `cmd`, `super`, or `win`) followed by a key, separated by `-`."
 
 // ParseKeystroke parses a binding keystroke string like "cmd-shift-p",
-// "ctrl-`", "secondary-x", "space" or a lone "-" for a literal dash. This is
-// a faithful port of Keystroke::parse_internal.
+// "ctrl-`", "secondary-x", "space" or a lone "-" for a literal dash. The
+// parser follows a small documented grammar.
 func ParseKeystroke(source string, os OS) (Keystroke, error) {
 	if source == "" {
 		return Keystroke{}, fmt.Errorf("invalid keystroke: %q. %s", source, ExpectedKeystrokeError)

@@ -10,13 +10,13 @@ import (
 	"strconv"
 )
 
-// gammaCorrectionRatios ports gpui's get_gamma_correction_ratios (adapted
+// gammaCorrectionRatios computes the gamma correction ratios (adapted
 // from microsoft/terminal's dwrite.cpp): the subpixel/antialiasing alpha
 // correction ratios for a display gamma in [1.0, 2.2].
 //
 // The table rows are the GAMMA_INCORRECT_TARGET_RATIOS entries (already
-// divided by 4, as upstream). The returned vector combines them with the
-// NORM13/NORM24 normalizers, matching upstream exactly.
+// divided by 4). The returned vector combines them with the NORM13/NORM24
+// normalizers.
 func gammaCorrectionRatios(gamma float32) [4]float32 {
 	var gammaIncorrectTargetRatios = [13][4]float32{
 		{0.0000 / 4.0, 0.0000 / 4.0, 0.0000 / 4.0, 0.0000 / 4.0},   // gamma = 1.0
@@ -54,7 +54,7 @@ func gammaCorrectionRatios(gamma float32) [4]float32 {
 }
 
 // gammaRenderingParameters carries the font rendering parameters uploaded in
-// the frame constant buffer (upstream RenderingParameters + GammaParams).
+// the frame constant buffer (RenderingParameters + GammaParams).
 type gammaRenderingParameters struct {
 	gammaRatios       [4]float32
 	grayscaleContrast float32
@@ -62,22 +62,22 @@ type gammaRenderingParameters struct {
 }
 
 // newGammaRenderingParameters resolves the parameters from the environment,
-// defaulting to gamma 1.8, grayscale contrast 1.0 and subpixel contrast 0.5
-// like upstream RenderingParameters::new. GPUI_FONTS_GAMMA and friends are
-// checked first; upstream's ZED_FONTS_* names are honored as fallbacks.
+// defaulting to gamma 1.8, grayscale contrast 1.0 and subpixel contrast 0.5.
+// GPUI_FONTS_GAMMA, GPUI_FONTS_GRAYSCALE_CONTRAST and
+// GPUI_FONTS_SUBPIXEL_CONTRAST override the defaults.
 func newGammaRenderingParameters() gammaRenderingParameters {
-	gamma := envFloat(envFloat(1.8, "GPUI_FONTS_GAMMA"), "ZED_FONTS_GAMMA")
+	gamma := envFloat(1.8, "GPUI_FONTS_GAMMA")
 	if gamma < 1.0 {
 		gamma = 1.0
 	}
 	if gamma > 2.2 {
 		gamma = 2.2
 	}
-	grayscale := envFloat(envFloat(1.0, "GPUI_FONTS_GRAYSCALE_CONTRAST"), "ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST")
+	grayscale := envFloat(1.0, "GPUI_FONTS_GRAYSCALE_CONTRAST")
 	if grayscale < 0 {
 		grayscale = 0
 	}
-	subpixel := envFloat(envFloat(0.5, "GPUI_FONTS_SUBPIXEL_CONTRAST"), "ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST")
+	subpixel := envFloat(0.5, "GPUI_FONTS_SUBPIXEL_CONTRAST")
 	if subpixel < 0 {
 		subpixel = 0
 	}

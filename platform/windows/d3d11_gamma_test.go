@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestGammaCorrectionRatios pins the ported get_gamma_correction_ratios
+// TestGammaCorrectionRatios pins the implemented get_gamma_correction_ratios
 // table at the default (1.8) and boundary gammas. Expected values were
-// derived from the upstream table rows multiplied by NORM13 =
+// derived from the table rows multiplied by NORM13 =
 // 0x10000/(255*255)*4 and NORM24 = 0x100/255*4.
 func TestGammaCorrectionRatios(t *testing.T) {
 	cases := []struct {
@@ -48,11 +48,8 @@ func TestGammaCorrectionRatios(t *testing.T) {
 // contrast 1.0, subpixel contrast 0.5) and the environment overrides.
 func TestGammaRenderingParameters(t *testing.T) {
 	t.Setenv("GPUI_FONTS_GAMMA", "")
-	t.Setenv("ZED_FONTS_GAMMA", "")
 	t.Setenv("GPUI_FONTS_GRAYSCALE_CONTRAST", "")
-	t.Setenv("ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST", "")
 	t.Setenv("GPUI_FONTS_SUBPIXEL_CONTRAST", "")
-	t.Setenv("ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST", "")
 
 	p := newGammaRenderingParameters()
 	want := gammaCorrectionRatios(1.8)

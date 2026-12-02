@@ -19,21 +19,32 @@ type Layout struct {
 // already-definite dimensions; available is the remaining space.
 type Measurer func(known SizeDimension, available AvailableSpace) SizeResult
 
+// Measured is the allocation-free form of [Measurer]: an element implements
+// it directly instead of handing the layout tree a closure. A closure bound
+// to its captures escapes into the tree and costs one heap object per
+// measured leaf per frame; a pointer receiver costs nothing.
+type Measured interface {
+	Measure(known SizeDimension, available AvailableSpace) SizeResult
+}
+
 // SizeResult is the measured size plus optional content size.
 type SizeResult struct {
 	Width, Height float32
 }
 
-// Tree is a mutable layout tree (mirrors taffy_tree::TaffyTree). Nodes are
+// Tree is a mutable layout tree. Nodes are
 // created with styles; children are attached; ComputeLayout runs the
 // algorithms and stores results. Each node's Layout location is relative to
-// its parent; AbsoluteBounds accumulates the chain (upstream taffy.rs
+// its parent; AbsoluteBounds accumulates the chain (
 // layout_bounds).
 type Tree struct {
 	styles   []Style
 	children [][]Node
 	parent   []Node // self-referential for parentless roots
 	measure  []Measurer
+	// measureI is the Measured (interface) form of measure; at most one of
+	// the two is set for a node.
+	measureI []Measured
 	layouts  []Layout
 	order    []int
 	hasOrder []bool
@@ -52,9 +63,35 @@ type Tree struct {
 	// within one ComputeLayout pass: the flexbox algorithm measures the
 	// same subtree several times (flex basis, hypothetical cross size,
 	// line distribution) and each probe is a full recursive layout.
-	// compute() is a pure function of (node, input) inside a pass, so
+	// compute is a pure function of (node, input) inside a pass, so
 	// hits are exact; final passes with changed inputs re-run normally.
 	probeCache map[probeKey]layoutOutput
+
+	// Per-node scratch for the flexbox item list and its wrapped lines.
+	// A node's flex layout never recurses into itself, so one arena per
+	// node is safe; nodes are dense and numbering restarts every pass.
+	// Before these, every flex container allocated an item slab, a
+	// pointer list and a one-element line slice on every layout pass —
+	// the largest allocator in a full-frame layout.
+	itemSlab     [][]item
+	itemPtrs     [][]*item
+	flexLineSlab [][]flexLine
+	flexLinePtrs [][]*flexLine
+}
+
+// scratchFor returns node idx's reusable scratch slice with length n,
+// growing its capacity when needed. Entries beyond a caller's used length
+// keep stale values but are never read.
+func scratchFor[T any](arena *[][]T, idx, n int) []T {
+	for len(*arena) <= idx {
+		*arena = append(*arena, nil)
+	}
+	s := (*arena)[idx]
+	if cap(s) < n {
+		s = make([]T, n)
+		(*arena)[idx] = s
+	}
+	return s[:n]
 }
 
 // measureKey is a memo entry: one node measured with one input.
@@ -76,10 +113,12 @@ func (t *Tree) Reset() {
 	clear(t.styles)
 	clear(t.children)
 	clear(t.measure)
+	clear(t.measureI)
 	t.styles = t.styles[:0]
 	t.children = t.children[:0]
 	t.parent = t.parent[:0]
 	t.measure = t.measure[:0]
+	t.measureI = t.measureI[:0]
 	t.layouts = t.layouts[:0]
 	t.order = t.order[:0]
 	t.hasOrder = t.hasOrder[:0]
@@ -102,6 +141,7 @@ func (t *Tree) NewNode(style Style) Node {
 	// Self-parent marks "no parent" (roots of independent subtrees).
 	t.parent = append(t.parent, n)
 	t.measure = append(t.measure, nil)
+	t.measureI = append(t.measureI, nil)
 	t.layouts = append(t.layouts, Layout{})
 	t.order = append(t.order, 0)
 	t.hasOrder = append(t.hasOrder, false)
@@ -112,6 +152,14 @@ func (t *Tree) NewNode(style Style) Node {
 func (t *Tree) NewLeaf(style Style, measure Measurer) Node {
 	n := t.NewNode(style)
 	t.measure[n] = measure
+	return n
+}
+
+// NewLeafMeasured appends a leaf whose measurement is implemented by an
+// element method (see [Measured]).
+func (t *Tree) NewLeafMeasured(style Style, m Measured) Node {
+	n := t.NewNode(style)
+	t.measureI[n] = m
 	return n
 }
 
@@ -140,8 +188,8 @@ func (t *Tree) SetStyle(node Node, s Style) { t.styles[node] = s }
 func (t *Tree) Layout(node Node) Layout { return t.layouts[node] }
 
 // AbsoluteBounds returns the node's bounds relative to its subtree root by
-// accumulating parent-chain locations, memoized per layout pass (upstream
-// taffy.rs LayoutEngine::layout_bounds).
+// accumulating parent-chain locations, memoized per layout pass (
+// LayoutEngine.layout_bounds).
 func (t *Tree) AbsoluteBounds(node Node) Layout {
 	if l, ok := t.absCache[node]; ok {
 		return l
@@ -157,7 +205,13 @@ func (t *Tree) AbsoluteBounds(node Node) Layout {
 }
 
 // SetMeasure attaches/replaces a measure function.
-func (t *Tree) SetMeasure(node Node, m Measurer) { t.measure[node] = m }
+func (t *Tree) SetMeasure(node Node, m Measurer) { t.measure[node] = m; t.measureI[node] = nil }
+
+// hasMeasure reports whether node is a measured leaf: it carries a measure
+// function (closure or element method) and has no children.
+func (t *Tree) hasMeasure(node Node) bool {
+	return (t.measure[node] != nil || t.measureI[node] != nil) && len(t.children[node]) == 0
+}
 
 // Remove disposes a node's children.
 func (t *Tree) Remove(node Node) {
@@ -186,7 +240,7 @@ func (t *Tree) ComputeLayout(root Node, available AvailableSpace) {
 }
 
 // StretchAutoSizeToFill treats any auto dimension of the node's style as
-// filling the given size (upstream stretch_auto_size_to_fill). This is
+// filling the given size (stretch_auto_size_to_fill). This is
 // applied to window roots before layout so they behave like the root element
 // on the web, stretching to fill the viewport unless given an explicit size.
 // Explicitly styled dimensions are preserved.
@@ -213,7 +267,7 @@ type layoutInput struct {
 	// parent's out-of-flow pass to size the subtree).
 	forceRelative bool
 	// stretchCross marks a measurement of an auto-cross-sized child that
-	// stretches into a definite parent cross axis (upstream measures
+	// stretches into a definite parent cross axis (measures
 	// stretched items with the container's cross size). The child must lay
 	// its own children out in that definite space instead of max-content,
 	// otherwise one wide leaf inflates every auto ancestor (the flex
@@ -253,7 +307,7 @@ func compute(t *Tree, node Node, input layoutInput, isRoot bool) layoutOutput {
 		return layoutOutput{size: SizeResult{Width: t.layouts[node].Width, Height: t.layouts[node].Height}}
 	}
 
-	// Childless nodes always go through the leaf layout (taffy routes every
+	// Childless nodes always go through the leaf layout (the layout engine routes every
 	// leaf through compute_leaf_layout), with or without a measure function.
 	if len(t.children[node]) == 0 {
 		return t.computeLeaf(node, style, input)
@@ -324,7 +378,7 @@ func clampInto(v, min, max float32) float32 {
 	return v
 }
 
-// withRootDefaults applies the taffy root rule: the root's auto width
+// withRootDefaults applies the layout engine root rule: the root's auto width
 // defaults to the available width. It is applied via the known dimensions
 // so all downstream resolution sees it.
 func (in layoutInput) withRootDefaults(style *Style) layoutInput {

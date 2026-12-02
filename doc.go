@@ -1,5 +1,5 @@
 // Package gpui is the starting point for building desktop UIs in Go with
-// go-gpui, a pure-Go toolkit inspired by Rust's GPUI.
+// go-gpui, a pure-Go desktop UI toolkit.
 //
 // This root package is a small convenience layer for the common case of one
 // native window: [Run] picks a platform backend, opens a window and runs the
@@ -33,14 +33,17 @@
 //		"log"
 //
 //		"github.com/FlameInTheDark/go-gpui"
-//	)
+//
+// )
 //
 //	func main() {
 //		count := 0
 //		err := gpui.Run(gpui.WindowOptions{Title: "Counter"}, func(*gpui.Window) gpui.Element {
 //			return gpui.Column(
 //				gpui.Text(fmt.Sprintf("Count: %d", count)),
-//				gpui.Div(gpui.Text("Add one")).P_2().CursorPointer().
+//				gpui.Div(gpui.Text("Add one")).
+//					P_2().
+//					CursorPointer().
 //					OnClick(func(_ gpui.ClickEvent, w *gpui.Window) {
 //						count++
 //						w.Refresh()

@@ -1,7 +1,6 @@
-// Package gestures is the portable touch-gesture recognizer, a port of
-// upstream gpui `src/gestures.rs`.
+// Package gestures is the portable touch-gesture recognizer.
 //
-// GPUI recognizes gestures from raw platform.TouchEvents using this
+// It recognizes gestures from raw platform.TouchEvents using this
 // portable recognizer. Taps synthesize mouse presses and releases so
 // existing click listeners and text selection work on mobile. Pans produce
 // platform.ScrollEvents, including post-release momentum. Long presses and
@@ -18,7 +17,7 @@ import (
 )
 
 // ScrollEventSeparation delimits scroll gestures for platforms that only
-// emit TouchPhaseMoved (upstream SCROLL_EVENT_SEPARATION).
+// emit TouchPhaseMoved (SCROLL_EVENT_SEPARATION).
 const ScrollEventSeparation = 28 * time.Millisecond
 
 // Axis is the dominant movement axis of a gesture.
@@ -58,7 +57,7 @@ func movementsOppose(lx, ly, rx, ry geometry.Pixels) bool {
 }
 
 // OngoingScroll tracks the dominant axis across the events in a scroll
-// gesture (upstream gestures::OngoingScroll).
+// gesture (gestures.OngoingScroll).
 type OngoingScroll struct {
 	hasLastEvent bool
 	lastEvent    time.Time
@@ -130,7 +129,7 @@ func max32(a, b float32) float32 {
 }
 
 // GestureTuning holds the feel constants consumed by gesture recognizers
-// (upstream gestures::GestureTuning), provided best-effort per platform.
+// (gestures.GestureTuning), provided best-effort per platform.
 type GestureTuning struct {
 	// TouchSlop is the distance a touch may travel before it stops being a
 	// potential tap and becomes a pan/drag.
@@ -151,7 +150,7 @@ type GestureTuning struct {
 	MinFlingVelocity float32
 }
 
-// DefaultGestureTuning returns GPUI's own (iOS flavored) defaults.
+// DefaultGestureTuning returns the toolkit's own (iOS flavored) defaults.
 func DefaultGestureTuning() GestureTuning {
 	return GestureTuning{
 		TouchSlop:         8,
@@ -164,7 +163,7 @@ func DefaultGestureTuning() GestureTuning {
 }
 
 // ScrollPhysics models how free scrolling decelerates after a fling
-// (upstream gestures::ScrollPhysics). Only deceleration: boundary behavior
+// (gestures.ScrollPhysics). Only deceleration: boundary behavior
 // is the scroll container's policy.
 type ScrollPhysics struct {
 	kind       uint8 // 0 exponential, 1 friction spline
@@ -339,7 +338,7 @@ func splineDistanceCoefficient(t float32) float32 {
 }
 
 // GestureKinds is the set of gesture kinds that participate in
-// recognition (upstream gestures::GestureKinds). Used to declare which
+// recognition (gestures.GestureKinds). Used to declare which
 // gestures a platform recognizes natively rather than leaving to gpui
 // core's portable recognizers.
 type GestureKinds struct {
@@ -375,7 +374,7 @@ const (
 )
 
 // RecognizedGesture is a semantic event recognized from raw touches,
-// ready to dispatch through the window's existing input paths (upstream
+// ready to dispatch through the window's existing input paths (
 // RecognizedTouchGesture). Exactly one of the event pointers is set.
 type RecognizedGesture struct {
 	// Scroll is non-nil for one step of a pan (or its post-release
@@ -436,12 +435,12 @@ type momentumState struct {
 // resolves it into either a tap or a pan, following the competition model
 // described in the package docs. Pans continue into post-release momentum
 // when the touch lifts at speed; the window drives that phase through
-// TickMomentum (upstream TouchGestureRecognizer).
+// TickMomentum (TouchGestureRecognizer).
 //
 // Taps are surfaced as synthesized mouse presses, which keeps every
 // existing mouse-driven behavior (click listeners, caret placement,
 // double-tap selection) working. Pinch recognition is not implemented yet
-// (upstream parity), and additional touches are ignored while one is being
+// (parity), and additional touches are ignored while one is being
 // recognized.
 type TouchGestureRecognizer struct {
 	tuning GestureTuning
@@ -476,7 +475,7 @@ func scrollEventAt(position geometry.Point[geometry.Pixels], dx, dy geometry.Pix
 }
 
 // HandleEvent feeds one raw touch event, returning recognized gestures
-// (upstream handle_event).
+// (handle_event).
 func (r *TouchGestureRecognizer) HandleEvent(event platform.TouchEvent) []RecognizedGesture {
 	return r.HandleEventAt(event, time.Now())
 }
@@ -791,7 +790,7 @@ func magnitudeF64(x, y geometry.Pixels) float64 {
 }
 
 // PendingLongPress reports the touch id and remaining time of a pending
-// long press that has not been offered yet (upstream pending_long_press).
+// long press that has not been offered yet (pending_long_press).
 func (r *TouchGestureRecognizer) PendingLongPress() (platform.TouchID, time.Duration, bool) {
 	if r.state != statePending || r.longPressOffered || r.touch == nil {
 		return 0, 0, false
@@ -804,7 +803,7 @@ func (r *TouchGestureRecognizer) PendingLongPress() (platform.TouchID, time.Dura
 }
 
 // OfferLongPress offers the pending long press to element listeners
-// (upstream offer_long_press); one-shot per pending touch.
+// (offer_long_press); one-shot per pending touch.
 func (r *TouchGestureRecognizer) OfferLongPress(id platform.TouchID) *platform.LongPressEvent {
 	if r.state != statePending || r.touch == nil || r.touch.id != id || r.longPressOffered {
 		return nil
@@ -819,7 +818,7 @@ func (r *TouchGestureRecognizer) OfferLongPress(id platform.TouchID) *platform.L
 }
 
 // ResolveLongPress transitions to the long-pressing state when claimed
-// (upstream resolve_long_press).
+// (resolve_long_press).
 func (r *TouchGestureRecognizer) ResolveLongPress(claimed bool) {
 	if !claimed {
 		return
@@ -830,7 +829,7 @@ func (r *TouchGestureRecognizer) ResolveLongPress(claimed bool) {
 }
 
 // OfferTouchDrag offers the pending touch drag to element listeners
-// (upstream offer_touch_drag); one-shot per pending touch.
+// (offer_touch_drag); one-shot per pending touch.
 func (r *TouchGestureRecognizer) OfferTouchDrag(id platform.TouchID) *platform.TouchDragEvent {
 	if r.state != statePending || r.touch == nil || r.touch.id != id || r.touchDragOffered {
 		return nil
@@ -845,7 +844,7 @@ func (r *TouchGestureRecognizer) OfferTouchDrag(id platform.TouchID) *platform.T
 }
 
 // ResolveTouchDrag transitions to the touch-dragging state when claimed
-// (upstream resolve_touch_drag).
+// (resolve_touch_drag).
 func (r *TouchGestureRecognizer) ResolveTouchDrag(claimed bool) {
 	if !claimed {
 		return
@@ -894,7 +893,7 @@ func (r *TouchGestureRecognizer) TickMomentumAt(now time.Time) *RecognizedGestur
 }
 
 // velocityTracker estimates the velocity a touch had at its newest sample
-// (upstream VelocityTracker).
+// (VelocityTracker).
 type velocityTracker struct {
 	samples []velocitySample
 }

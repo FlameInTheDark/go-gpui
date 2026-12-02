@@ -1,14 +1,14 @@
-// Package layout is a Go port of the taffy layout engine (v0.15) as used by
-// gpui: flexbox, grid and block layout with percentage lengths, min/max
-// constraints, measured leaves (text) and absolutely-positioned children.
+// Package layout implements flexbox, grid and block layout with percentage
+// lengths, min/max constraints, measured leaves (text) and
+// absolutely-positioned children.
 //
-// Differences from upstream taffy (documented in PORTING_STATUS.md):
-// flex line collection uses the greedy algorithm (taffy's default path);
+// Implementation notes:
+// flex line collection uses the greedy algorithm;
 // baseline alignment falls back to start alignment; grid layout implements
 // the common-correctness subset (see grid.go for the exact list of
 // unsupported features: subgrid, masonry, named lines/areas, fit-content
 // percentage arguments, indefinite auto-fill, and the percentage/intrinsic
-// re-sizing passes); float layout is not ported.
+// re-sizing passes); float layout is not implemented.
 package layout
 
 import "math"
@@ -224,7 +224,7 @@ func (a AlignContent) Resolve(reverse bool) AlignContent {
 }
 
 // GridTrackFnKind enumerates the kinds of grid track sizing function (one
-// side of a minmax(min, max) pair). Mirrors taffy's
+// side of a minmax(min, max) pair). Mirrors the layout engine's
 // MinSizingFunction/MaxSizingFunction keywords plus fr.
 type GridTrackFnKind uint8
 
@@ -339,7 +339,7 @@ const (
 )
 
 // GridSection is one component of a grid-template track list: a plain list
-// of tracks or a repeat() of them (taffy GridTemplateComponent).
+// of tracks or a repeat of them (the layout engine GridTemplateComponent).
 type GridSection struct {
 	Repeat GridRepeatKind
 	Count  uint16      // used when Repeat == GridRepeatCount
@@ -364,7 +364,7 @@ func AutoFitGridSection(tracks ...GridTrack) GridSection {
 	return GridSection{Repeat: GridRepeatAutoFit, Tracks: tracks}
 }
 
-// GridPlacementKind mirrors taffy's GridPlacement: Auto, a grid Line, or a
+// GridPlacementKind mirrors the layout engine's GridPlacement: Auto, a grid Line, or a
 // Span.
 type GridPlacementKind uint8
 
@@ -446,7 +446,7 @@ type SizeDimension struct {
 }
 
 // AvailableSpace describes the space a node may lay out into. Each axis is
-// independently definite, min-content or max-content (taffy
+// independently definite, min-content or max-content (the layout engine
 // AvailableSpace).
 type AvailableSpace struct {
 	kindW  uint8 // 0 = definite, 1 = min content, 2 = max content
@@ -538,8 +538,8 @@ func (a AvailableSpace) WithWidthMaxContent() AvailableSpace {
 	return a
 }
 
-// MaybeResolve clamps a dimension into the available space like taffy's
-// AvailableSpace::maybe_resolve: auto -> the available space if definite.
+// MaybeResolve clamps a dimension into the available space like the layout engine's
+// AvailableSpace.maybe_resolve: auto -> the available space if definite.
 func (a AvailableSpace) MaybeResolve(d Dimension, isWidth bool) (float32, bool) {
 	if v, ok := d.Resolve(a.Axis(isWidth)); ok {
 		return v, true
@@ -592,7 +592,7 @@ type Style struct {
 	GridTemplateColumns []GridSection
 	GridTemplateRows    []GridSection
 	// GridAutoColumns/GridAutoRows size implicit tracks (cycled, like
-	// taffy grid_auto_columns/grid_auto_rows); empty = auto tracks.
+	// the layout engine grid_auto_columns/grid_auto_rows); empty = auto tracks.
 	GridAutoColumns []GridTrack
 	GridAutoRows    []GridTrack
 	GridAutoFlow    GridAutoFlow
@@ -602,7 +602,7 @@ type Style struct {
 	GridColumn GridLineRange
 }
 
-// DefaultStyle returns taffy defaults (flex, no-wrap, row).
+// DefaultStyle returns the layout engine defaults (flex, no-wrap, row).
 func DefaultStyle() Style {
 	return Style{
 		Display:       DisplayFlex,

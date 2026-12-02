@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Context is an entity-scoped view of the App (gpui's Context<T>). It
-// embeds *App.
+// Context is an entity-scoped view of the App. It embeds *App.
 //
 // Go does not allow type parameters on methods, so the generic
 // observe/subscribe APIs are package-level functions (Observe, ObserveSelf,
@@ -96,7 +95,7 @@ func ReserveEntity[T any](a *App) (Entity[T], func(T)) {
 
 // Observe registers a callback that fires when the given entity notifies.
 // The callback receives the OBSERVER's own state plus a handle to the
-// observed entity, mirroring Context::observe. The observer auto-unsubscribes
+// observed entity, mirroring Context.observe. The observer auto-unsubscribes
 // when either entity is released. Registration is activated by a deferred
 // effect; notifications processed before activation are not delivered.
 func Observe[T, W any](c *Context[T], entity Entity[W], f func(*T, Entity[W], *Context[T])) Subscription {
@@ -277,11 +276,11 @@ func (a *App) Pump() {
 }
 
 // ---------------------------------------------------------------------------
-// Executor (port of src/executor.rs)
+// Executor (implementation of)
 // ---------------------------------------------------------------------------
 
-// Priority is the scheduling priority of a background task (upstream
-// scheduler::Priority). Larger values run sooner; RealtimeAudio outranks
+// Priority is the scheduling priority of a background task (
+// scheduler.Priority). Larger values run sooner; RealtimeAudio outranks
 // everything. The zero value is PriorityIdle - always pass an explicit
 // priority to SpawnWithPriority (Spawn uses PriorityDefault).
 type Priority uint8
@@ -291,7 +290,7 @@ const (
 	PriorityIdle Priority = iota
 	// PriorityLow runs below default priority work.
 	PriorityLow
-	// PriorityDefault matches upstream Priority::default().
+	// PriorityDefault is the default priority run level.
 	PriorityDefault
 	// PriorityHigh runs above default priority work.
 	PriorityHigh
@@ -300,7 +299,7 @@ const (
 )
 
 // taskEntry is one queued background task. The heap orders by priority,
-// breaking ties by enqueue order (upstream's PriorityQueue semantics).
+// breaking ties by enqueue order (this implementation's PriorityQueue semantics).
 type taskEntry struct {
 	priority Priority
 	seq      uint64
@@ -325,9 +324,9 @@ func (h *taskHeap) Push(x any)   { *h = append(*h, x.(*taskEntry)) }
 func (h *taskHeap) Pop() any     { old := *h; n := len(old); x := old[n-1]; *h = old[:n-1]; return x }
 
 // BackgroundTask is a handle to a task spawned on the background executor
-// (upstream Task<R>). The spawned function receives a context that is
-// cancelled by Cancel - cancellation is cooperative, exactly like dropping
-// upstream futures only cancels at await points.
+// (Task<R>). The spawned function receives a context that is
+// cancelled by Cancel - cancellation is cooperative and only happens at
+// await points.
 type BackgroundTask struct {
 	mu        sync.Mutex
 	ctx       context.Context
@@ -344,8 +343,8 @@ func (t *BackgroundTask) Done() <-chan struct{} { return t.done }
 
 // Cancel cancels the task cooperatively and does not block: a task still
 // waiting in the queue is skipped entirely, a running task's context is
-// cancelled and the function observes it through ctx.Done(). Wait on
-// Done() to join. Cancel on a detached task is a no-op (upstream detached
+// cancelled and the function observes it through ctx.Done. Wait on
+// Done to join. Cancel on a detached task is a no-op (detached
 // tasks cannot be cancelled either).
 func (t *BackgroundTask) Cancel() {
 	t.mu.Lock()
@@ -363,7 +362,7 @@ func (t *BackgroundTask) Cancel() {
 
 // Detach releases ownership of the task: it is guaranteed to run to
 // completion (or until an already-issued cancellation) and can no longer be
-// cancelled from this handle (upstream Task::detach).
+// cancelled from this handle (Task.detach).
 func (t *BackgroundTask) Detach() {
 	t.mu.Lock()
 	t.detached = true
@@ -421,8 +420,8 @@ func (be *BackgroundExecutor) worker() {
 	}
 }
 
-// Spawn runs f in the background at default priority (upstream
-// BackgroundExecutor::spawn). The returned handle may be ignored.
+// Spawn runs f in the background at default priority (
+// BackgroundExecutor.spawn). The returned handle may be ignored.
 func (be *BackgroundExecutor) Spawn(f func()) *BackgroundTask {
 	return be.SpawnWithPriority(PriorityDefault, func(context.Context) { f() })
 }
@@ -430,7 +429,7 @@ func (be *BackgroundExecutor) Spawn(f func()) *BackgroundTask {
 // SpawnWithPriority queues fn with the given priority; the queue is
 // priority-ordered (higher first, FIFO within a level). The function
 // receives a context cancelled by BackgroundTask.Cancel - cooperative
-// cancellation, mirroring upstream's await-point cancellation.
+// cancellation: it only happens at await points.
 func (be *BackgroundExecutor) SpawnWithPriority(priority Priority, fn func(ctx context.Context)) *BackgroundTask {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &BackgroundTask{ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -455,7 +454,7 @@ func (be *BackgroundExecutor) Timer(d time.Duration, f func()) {
 func (be *BackgroundExecutor) Now() time.Time { return time.Now() }
 
 // ---------------------------------------------------------------------------
-// Foreground tasks (upstream ForegroundExecutor::spawn's Task)
+// Foreground tasks (ForegroundExecutor.spawn's Task)
 // ---------------------------------------------------------------------------
 
 // ForegroundTask is a handle to a closure queued onto the app thread.

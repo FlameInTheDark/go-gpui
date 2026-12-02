@@ -218,7 +218,7 @@ func TestNestedFlexLayout(t *testing.T) {
 	if img == nil {
 		t.Fatal("no image")
 	}
-	// Padding box is 40px: the child fills (40,40)..(60,90) (width stretched
+	// Padding box is 40px: the child fills (40, 40)..(60, 90) (width stretched
 	// to the content box, height 50).
 	at := func(x, y int) (int, int, int) {
 		idx := (y*img.Width + x) * 4
@@ -251,7 +251,7 @@ func TestVirtualizedList(t *testing.T) {
 				elements.NewText("Item " + itoa(ix)))
 		})
 		// A flex column with the default shrink lets the list take the
-		// viewport height (the standard upstream-style list container).
+		// viewport height (the standard list container).
 		return elements.NewDiv().Flex().FlexCol().P_4().BgColor(gc.White()).Child(list)
 	})
 	handle.Window.Draw()
@@ -322,7 +322,7 @@ func TestActionPipeline(t *testing.T) {
 			elements.NewText("press ctrl-q to quit"))
 	})
 
-	// Bind ctrl-q to test::Quit.
+	// Bind ctrl-q to test.Quit.
 	km := keymap.New(keymap.OSLinux)
 	binding, err := keymap.NewBinding("ctrl-q", testQuitAction{}, "test", keymap.OSLinux)
 	if err != nil {
@@ -395,7 +395,7 @@ func TestHiDPIHitTestingAndRender(t *testing.T) {
 		t.Fatalf("render target = %dx%d, want 600x400 (logical 300x200 at 2x)", img.Width, img.Height)
 	}
 
-	// Mouse input is logical: the button spans logical (10,10)-(110,40).
+	// Mouse input is logical: the button spans logical (10, 10)-(110, 40).
 	click := func(x, y float32) {
 		pos := geometry.PointPixels(x, y)
 		hw.DispatchInput(platform.MouseDownEvent{Button: platform.ButtonLeft, Position: pos})
@@ -410,7 +410,7 @@ func TestHiDPIHitTestingAndRender(t *testing.T) {
 		t.Fatalf("click outside must not hit, clicked=%d", clicked)
 	}
 
-	// Hover detection must also be logical: (50,25) hovers the button.
+	// Hover detection must also be logical: (50, 25) hovers the button.
 	hw.DispatchInput(platform.MouseMoveEvent{Position: geometry.PointPixels(50, 25)})
 	for _, hb := range handle.Window.RenderedHitboxes() {
 		if hb.ID == 0 {
@@ -423,7 +423,7 @@ func TestHiDPIHitTestingAndRender(t *testing.T) {
 	}
 
 	// The rendered image must show the button's color at its physical
-	// position: logical (50,25) is physical (100,50).
+	// position: logical (50, 25) is physical (100, 50).
 	px := img.Pixels[(50*img.Width+100)*4:]
 	r, g, b := int(px[0]), int(px[1]), int(px[2])
 	if r < 0x60 || g < 0x80 || b < 0xc0 {

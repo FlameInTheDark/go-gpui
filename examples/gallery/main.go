@@ -8,9 +8,9 @@
 // By default it opens an interactive native window; with --headless it
 // renders one PNG and verifies the frame content:
 //
-//	go run ./examples/gallery
-//	go run ./examples/gallery --headless --out /tmp/frames
-//	go run ./examples/gallery --debug   # FPS / frame-stat overlay
+//	go run./examples/gallery
+//	go run./examples/gallery --headless --out /tmp/frames
+//	go run./examples/gallery --debug # FPS / frame-stat overlay
 package main
 
 import (
@@ -59,13 +59,13 @@ func zoomMenuItems() []gpui.MenuItem {
 	return []gpui.MenuItem{zoomIn, zoomOut, zoomReset}
 }
 
-// buildGalleryMenu installs the app menu (upstream SetAppMenu; the
+// buildGalleryMenu installs the app menu (SetAppMenu; the
 // in-app MenuBar renders it on Windows/Linux).
 func (g *galleryState) buildGalleryMenu(w *gpui.Window) {
 	aboutItem := gpui.MenuItem{Label: "Prompt: About", Handler: func(w *gpui.Window) {
 		w.Prompt(gpui.PromptLevelInfo,
 			"About go-gpui",
-			"A pure-Go port of the upstream editor's gpui GPU UI framework.",
+			"A pure-Go desktop UI toolkit with themed controls, GPU rendering and a headless test path.",
 			"Menus, prompts, zoom, BiDi, scroll handles and notifications are live in this window.",
 			[]gpui.PromptAction{{Label: "OK"}})
 	}}
@@ -302,7 +302,7 @@ func swatch(color gc.Hsla, label string) *elements.Div {
 		Child(elements.NewText(label).WithTextColor(bg0))
 }
 
-// Catppuccin Mocha, the upstream editor's default dark theme family.
+// Catppuccin Mocha, the editor's default dark theme family.
 var (
 	bg0     = gc.RGB(0x1e1e2e).Hsla()
 	surface = gc.RGB(0x313244).Hsla()
@@ -313,7 +313,7 @@ var (
 	fg      = gc.RGB(0xcdd6f4).Hsla()
 )
 
-// Typed actions (upstream actions! macro -> action.Unit[T]).
+// Typed actions (action.Unit[T]).
 type (
 	zoomInAction    struct{ action.Unit[zoomInAction] }
 	zoomOutAction   struct{ action.Unit[zoomOutAction] }
@@ -372,7 +372,7 @@ func main() {
 	})
 
 	// Keyboard shortcuts drive the same actions as the menu (zoom keys
-	// match the upstream editor: ctrl+= / ctrl+- / ctrl+0 via the keymap).
+	// match the editor: ctrl+= / ctrl+- / ctrl+0 via the keymap).
 	gpui.RegisterActionName(zoomInAction{}, "gallery::ZoomIn")
 	gpui.RegisterActionName(zoomOutAction{}, "gallery::ZoomOut")
 	gpui.RegisterActionName(zoomResetAction{}, "gallery::ZoomReset")

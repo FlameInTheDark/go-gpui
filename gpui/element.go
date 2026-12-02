@@ -2,7 +2,6 @@ package gpui
 
 import (
 	"fmt"
-	"hash/fnv"
 	"strings"
 
 	"github.com/FlameInTheDark/go-gpui/app"
@@ -15,7 +14,7 @@ import (
 // valid id, not a "none" marker.
 type LayoutID = uint32
 
-// ElementId identifies an element within its parent (upstream ElementId).
+// ElementId identifies an element within its parent (ElementId).
 // An id can be an integer, a name, an entity id or a name plus integer. Ids
 // are pushed on the window's id path while an element is laid out, prepainted
 // and painted, and the hash of the whole path keys persistent per-element
@@ -31,8 +30,8 @@ type ElementId struct {
 }
 
 // HitboxKey returns the identity string used for keyed hitboxes: it is
-// stable across re-renders when the element carries a name id ("n:name" or
-// "n:name:N") and empty for integer and entity ids, which are positional and
+// stable across re-renders when the element carries a name id ("n: name" or
+// "n: name: N") and empty for integer and entity ids, which are positional and
 // therefore opt out of keyed capture. Pass the result to
 // [Window.InsertKeyedHitbox]; pointer captures resolve against it so a drag
 // survives frames where the tree's structure changed (a resize grip keeps its
@@ -70,7 +69,7 @@ func NamedIntElementId(name string, v uint64) ElementId {
 // pushed on the id path by the window until it substitutes an automatic id.
 func (id ElementId) IsZero() bool { return id.kind == 0 && id.integer == 0 && id.name == "" }
 
-// String returns a human-readable form of the id (the name, "entity:<id>",
+// String returns a human-readable form of the id (the name, "entity: <id>",
 // "name-N" or the integer), for logs and diagnostics.
 func (id ElementId) String() string {
 	switch id.kind {
@@ -85,19 +84,28 @@ func (id ElementId) String() string {
 	}
 }
 
+// FNV-1a 64 parameters. hashElementId is called for every id push (several
+// times per element per frame), so it hashes inline: allocating an
+// fnv.New64a hasher here cost one heap object per push.
+const (
+	fnvOffset64 uint64 = 14695981039346656037
+	fnvPrime64  uint64 = 1099511628211
+)
+
 // hashElementId hashes one id deterministically.
 func hashElementId(id ElementId) uint64 {
-	h := fnv.New64a()
-	var buf [8]byte
-	buf[0] = id.kind
-	_, _ = h.Write(buf[:1])
+	h := fnvOffset64
+	h = (h ^ uint64(id.kind)) * fnvPrime64
+	// Integer and entity ids share the value slot; hash it little-endian.
 	v := id.integer ^ id.entity.AsU64()
 	for i := 0; i < 8; i++ {
-		buf[i] = byte(v >> (8 * i))
+		h = (h ^ (v & 0xff)) * fnvPrime64
+		v >>= 8
 	}
-	_, _ = h.Write(buf[:])
-	_, _ = h.Write([]byte(id.name))
-	return h.Sum64()
+	for i := 0; i < len(id.name); i++ {
+		h = (h ^ uint64(id.name[i])) * fnvPrime64
+	}
+	return h
 }
 
 // EmptyPathHash is the hash of the empty id path, the seed that the first
@@ -170,7 +178,7 @@ func (g GlobalElementId) String() string {
 	return strings.Join(parts, ".")
 }
 
-// Element is the drawing unit (upstream Element + ElementObject). Elements
+// Element is the drawing unit (Element + ElementObject). Elements
 // are rebuilt every frame from view state; persistent per-element state
 // (scroll offsets, clicked state, focus handles) lives in the Window's
 // elementState map keyed by the element's global id.

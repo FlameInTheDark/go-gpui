@@ -1,125 +1,369 @@
-# State, events, and goroutines
+# State and reactivity
 
-The [`app`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/app) package
-provides app-owned entities, change notifications and typed events. To emit
-and receive events, start with `Context.Emit` and `app.Subscribe` or
-`app.SubscribeSelf`. For a complete typed-view application,
-see the [tutorial](tutorial.md#3-move-growing-state-into-a-typed-view).
+go-gpui uses a small, explicit runtime. State lives in ordinary Go structs owned
+by the application. Views read that state during render, event handlers change
+it, and a notification tells the window to draw again. There is no virtual
+DOM, no signal graph to set up and no hidden dependency tracking.
 
-## Choosing an API
+The `app` package supplies the pieces: entities (state owned by the
+application), contexts (typed access to one entity), notifications, typed
+events, globals and executors.
 
-| Need | API |
+This page covers the state model, how to change state from handlers, observers,
+events, background work and the threading rules.
+
+## The state model
+
+A *view* is any type you pass to `gpui.OpenView`. It holds the data the window
+needs, plus whatever helper values are convenient.
+
+```go
+type Counter struct {
+	count int
+}
+
+func (c *Counter) render(w *core.Window, cx *app.Context[Counter]) core.Element {
+	return elements.NewDiv().
+		Flex().FlexCol().Gap_2().P_4().
+		Child(elements.NewText(fmt.Sprintf("Count: %d", c.count))).
+		Child(elements.NewDiv().
+			Px_3().Py_2().Rounded_Md().BgColor(accent).
+			OnClick(func(_ core.ClickEvent, w *core.Window) {
+				// mutation happens through the updater captured below
+			}).
+			Child(elements.NewText("Add")))
+}
+```
+
+The render method receives `*Counter` directly and may read it. It must not
+mutate it: the tree is built during the layout pass, and changing state there
+would leave the frame inconsistent. Mutations belong in handlers.
+
+The application owns the entity that stores the view. `OpenView` creates it:
+
+```go
+handle, err := gpui.OpenView(
+	application,
+	platform.WindowOptions{Title: "Counter"},
+	func(w *core.Window, cx *app.Context[Counter]) Counter {
+		return Counter{}
+	},
+	(*Counter).render,
+)
+```
+
+From then on, `handle.View` is a typed handle to the state and `handle.Window`
+is the window.
+
+## Changing state: the updater
+
+An event handler runs after render, so it cannot hold a `*Counter` (the pointer
+is only valid during the update that produced it). Capture an updater during
+render:
+
+```go
+func (c *Counter) render(w *core.Window, cx *app.Context[Counter]) core.Element {
+	update := cx.Updater()
+
+	return elements.NewDiv().
+		P_4().
+		Child(elements.NewText(fmt.Sprintf("Count: %d", c.count))).
+		Child(elements.NewDiv().
+			ID(elements.ButtonID("increment")).
+			Px_3().Py_2().Rounded_Md().BgColor(accent).
+			CursorPointer().
+			OnClick(func(_ core.ClickEvent, w *core.Window) {
+				update(func(c *Counter) {
+					c.count++
+				})
+			}).
+			Child(elements.NewText("Add one")))
+}
+```
+
+`update` does three things in one step: it leases the entity, runs your
+function on the state, and calls `cx.Notify()` so observers and the window are
+scheduled. Use it from click, key, drag and prompt handlers.
+
+The rule "do not call the updater during render" matters. The entity is
+already leased while render runs, and a nested update panics with
+`cannot update entity while it is already being updated`.
+
+If you have a live `*app.Context[T]` and a value, `cx.Entity().Update` and
+`cx.Notify` are the lower-level equivalents. Most code should prefer the
+updater because it cannot forget the notification.
+
+### Loading state without subscribing
+
+`Entity.Read(app)` returns a pointer for a synchronous read. Treat it as
+read-only and do not keep it across frames:
+
+```go
+state := handle.View.Read(application.App)
+```
+
+`Entity.Write` replaces the value without notifying. Use it only when some
+other mechanism already schedules a redraw.
+
+## Notifications and observers
+
+`Notify` does not redraw a window by itself. It schedules the entity's
+observers and marks windows that read the entity as dirty. A window that
+rendered `handle.View` during its last frame is refreshed automatically.
+
+For state shared between views, register an observer:
+
+```go
+func NewSidebar(cx *app.Context[Sidebar], doc app.Entity[Document]) Sidebar {
+	s := Sidebar{}
+	app.Observe(cx, doc, func(s *Sidebar, doc app.Entity[Document], cx *app.Context[Sidebar]) {
+		s.title = doc.Read(cx).Title()
+		cx.Notify()
+	})
+	return s
+}
+```
+
+`Observe` receives the observer's state, a handle to the observed entity, and
+the observer's context. It fires whenever the observed entity notifies. The
+subscription auto-cancels when either entity is released.
+
+| Function | Fires when |
 | --- | --- |
-| Hold app-owned, typed state | `app.NewEntity`, `Entity.Read`, `Entity.Update` |
-| Report state changed | `Context.Notify`, `app.Observe`, `app.ObserveSelf` |
-| Send an event with a payload | `Context.Emit`, `app.Subscribe`, `app.SubscribeSelf` |
-| Change a view from a UI handler | `Context.Updater`, captured during render and called later |
-| Run after the current update | `Context.Defer` |
-| Queue a foreground callback from the app thread | `App.Spawn`, `App.SpawnForeground`; `App.Pump` drains the queue |
-| Run work in a worker pool | `app.NewBackgroundExecutor`, `Spawn`, `SpawnWithPriority` |
-| Return a worker result to a native UI loop | The platform's `DispatchOnMainThread` |
+| `app.Observe(cx, entity, f)` | `entity` notifies. |
+| `app.ObserveSelf(cx, f)` | The current entity notifies. |
+| `app.ObserveGlobal(app, f)` | A global value changes. |
+| `app.ObserveNew(app, f)` | An entity of type `T` is created. |
+| `app.OnRelease(cx, entity, f)` | The last strong handle is dropped. |
+
+Registration is deferred: the subscription becomes active at the end of the
+current update. A notification that happens before activation is not
+delivered, which matches the "state is ready after construction" model.
+
+### Subscription lifetime
+
+Subscriptions are explicit because Go has no destructors:
+
+```go
+sub := app.Observe(cx, doc, onDocChanged)
+defer sub.Cancel()
+```
+
+Discarding the returned `Subscription` does **not** cancel it. Keep it on the
+struct that owns the observer and cancel it in a shutdown path, or rely on the
+auto-cancel that happens when an observed entity is released.
+
+`Subscription.Join` merges several handles into one. `Detach` marks a handle
+as intentionally kept; cancellation still has to be called on a retained copy.
 
 ## Typed events
 
-An event can be any Go value. The following example emits a `changed` value;
-the callback is selected by that value's **exact dynamic type**. If you emit
-`*changed` instead, a subscriber for `changed` will not receive it. See
-[`ExampleSubscribe`](../app/example_test.go) for a runnable version. The
-snippet below assumes imports of `fmt` and `github.com/FlameInTheDark/go-gpui/app`.
+Notifications say "something changed on this entity". Events carry a value:
 
 ```go
-type counter struct{ value int }
-type changed struct{ value int }
+type DocumentSaved struct {
+	Path string
+}
 
-a := app.NewTestApp()
-e := app.NewEntity(a, func(*app.Context[counter]) counter { return counter{} })
-listener := app.NewEntity(a, func(*app.Context[struct{}]) struct{} { return struct{}{} })
+// Publisher
+cx.Emit(DocumentSaved{Path: path})
 
-listener.Update(a, func(_ *struct{}, cx *app.Context[struct{}]) any {
-    app.Subscribe(cx, e, func(event *changed, _ app.Entity[counter], _ *app.Context[struct{}]) {
-        fmt.Println(event.value)
-    })
-    return nil
-})
-e.Update(a, func(state *counter, cx *app.Context[counter]) any {
-    state.value++
-    cx.Notify() // Notify is separate from Emit.
-    cx.Emit(changed{value: state.value})
-    return nil
+// Listener
+app.Subscribe(cx, docEntity, func(ev *DocumentSaved, doc app.Entity[Document], cx *app.Context[Listener]) {
+	toast("Saved " + ev.Path)
+	cx.Notify()
 })
 ```
 
-For another entity, register `app.Subscribe(listenerContext, emitter, handler)`;
-the handler receives a pointer to a copy of the event value, the emitting
-entity handle, and the listener's context. Use `Observe` instead when the
-listener needs to react to a state change rather than a particular event.
-To change the listener's state from a `Subscribe` handler, use its entity's
-`Update` method and call `Notify` as needed. `Observe` already supplies the
-observer's state to its callback; do not recursively update that same entity.
+Subscription matches the event's **exact dynamic type**. `DocumentSaved` and
+`*DocumentSaved` are different events. Emit values consistently; a pointer
+event will not reach a value subscriber.
 
-**Current limitation:** `SubscribeSelf` releases an entity reference after
-each callback even though its weak-handle upgrade does not acquire one. This
-can release the entity prematurely. Prefer `Subscribe` with a separate listener
-until this is fixed.
+`Subscribe` listens to events from a specific entity. `SubscribeSelf` listens
+to the current entity. The current implementation of `SubscribeSelf` has a
+reference-counting caveat, so prefer `Subscribe` with an explicit entity
+handle when both are possible.
 
-### Ordering and lifetime
+Events are queued and delivered when effects flush, after the outermost
+update finishes. A handler can therefore emit an event without worrying that
+half of the current mutation is visible to listeners.
 
-- Effects are queued and processed in FIFO order when the outermost update
-  finishes. `Emit` does not call the handler immediately inside the update.
-- Registrations activate via a deferred effect. Events or notifications
-  processed before that activation are not delivered to the new subscriber.
-- Pending notifications for the same entity are coalesced until processed;
-  individual emitted events are not coalesced.
-- Save the returned `Subscription` if you need to call `Cancel`. Discarding
-  it does **not** cancel it. `Detach` is not required to keep it alive. An
-  entity's listeners are removed on release, and callbacks check the listener's
-  lifetime when invoked.
-- Entity handles are values, but copying one does not add a reference. Use
-  `Clone` for an additional owned handle and `Release` each owned reference
-  once. `WeakEntity.Upgrade` is for immediate use on the app thread and does
-  not add an owned reference. `Entity.Write` does not notify; use `Update`
-  and `Notify` when observers or views should react.
+## Ordering and deferred work
 
-## Worker results and the UI thread
+All state changes in one update are coalesced, and effects run in FIFO order
+after the outermost update. Two consequences:
 
-`App`, its entities and contexts, and the foreground queue are not safe for
-concurrent use. Do not call `Update`, `Emit`, `Notify`, `Updater`, `Spawn`, or
-`SpawnForeground` from a worker while the UI loop is using the app. The mutexes
-on task handles do not protect the app or the foreground queue.
-
-For a **running native backend**, capture the platform and an entity handle on
-the UI thread, perform independent work in a goroutine, then dispatch the
-result. The callback runs on the native event loop and may update the entity:
+- Calling `Notify` five times in one handler produces one observer pass.
+- Work scheduled with `Defer` runs after the current update, so it sees the
+  final state, not an intermediate one.
 
 ```go
-// Called on the UI thread; plat is the native platform and view is an
-// app.Entity[model] belonging to a.
-weak := view.Weak()
-go func() {
-    result := calculate() // No app, entity, or window access here.
-    plat.DispatchOnMainThread(func() {
-        current, ok := weak.Upgrade()
-        if !ok { return } // The view was released while work was running.
-        current.Update(a, func(state *model, cx *app.Context[model]) any {
-            state.result = result
-            cx.Notify()
-            return nil
-        })
-    })
-}()
+func (v *View) Render(w *core.Window, cx *app.Context[View]) core.Element {
+	cx.Defer(func(a *app.App) {
+		// runs after this frame's update finishes
+	})
+	return v.build()
+}
 ```
 
-The application must keep running to process callbacks; coordinate shutdown
-and cancellation in your application. The global `app.DispatchOnMainThread`
-uses an installed dispatcher, but **runs inline if none is installed**. The
-headless backend also dispatches inline, so it is not a cross-goroutine
-handoff: in tests, send results over a Go channel and apply them on the test
-goroutine that owns the app. Verify the behavior of a custom platform before
-relying on its dispatcher.
+`Defer` is the right tool for work that must happen after layout, such as
+focusing an element that was just created or measuring text. Do not use it to
+work around an update-in-progress panic; restructure the code instead.
 
-`BackgroundExecutor` has four workers and a priority queue. Higher-priority
-queued tasks are selected first, with FIFO selection at equal priority; running
-tasks are not preempted. `SpawnWithPriority` receives a cancellation context,
-and `BackgroundTask.Cancel` is cooperative for work already running. Wait on
-`BackgroundTask.Done` to join. This executor does not automatically marshal
-results back to the UI thread.
+## Globals
+
+A global is a single app-wide value, useful for services that are not tied to
+one view: a theme, a settings store, a cache. Globals are typed by their Go
+type, so two values of the same type cannot both be global.
+
+```go
+app.SetGlobal(application.App, Theme{accent: blue})
+
+theme := app.Global[Theme](application.App)
+app.UpdateGlobal(application.App, func(t *Theme) {
+	t.accent = green
+})
+
+sub := app.ObserveGlobal(application.App, func(t *Theme, a *app.App) {
+	// repaint or update local copies
+})
+```
+
+`TryGlobal` returns `(value, bool)` when the global may be absent.
+`UpdateGlobal` notifies global observers; plain assignment through
+`SetGlobal` also notifies.
+
+## Windows and refresh
+
+There are two refresh paths:
+
+- **Entity-driven.** Changing an entity through its updater or calling
+  `cx.Notify()` marks the windows that read it as dirty. This is the normal
+  path for views.
+- **Window-driven.** `w.Refresh()` marks the window dirty directly. Use it
+  after changing plain state that is not stored in an entity, or after
+  changing something the window itself owns, such as focus.
+
+`w.Refresh()` is cheap; repeated calls in one handler are coalesced. Prefer it
+when the state is local to a single render function, and the entity path when
+state is shared.
+
+`w.IsDirty()` reports whether a redraw is pending.
+
+## Foreground work
+
+`app.Spawn` queues a function for the app thread. The queue is drained by the
+application's pump between frames:
+
+```go
+cx.Spawn(func(cx *app.Context[View]) {
+	cx.Notify()
+})
+```
+
+`app.SpawnForeground` is the cancellable form:
+
+```go
+task := application.App.SpawnForeground(func(a *app.App) {
+	// app-thread work
+})
+task.Cancel() // prevents the closure if it has not started
+```
+
+Both must be called on the app thread. They are not a worker-to-UI handoff.
+
+## Background work
+
+CPU work belongs on the background executor:
+
+```go
+task := application.App.Background().Spawn(func() {
+	result := indexFiles(paths)
+	// do not touch app state here
+	_ = result
+})
+```
+
+The executor runs handlers on a four-goroutine pool. Its callbacks run
+concurrently with the app thread, so they must not read or write entities,
+contexts, globals or element trees. Publish results back through the platform
+dispatcher:
+
+```go
+app.SetMainThreadDispatcher(application.Platform.DispatchOnMainThread)
+
+background.Spawn(func() {
+	result := indexFiles(paths)
+	app.DispatchOnMainThread(func() {
+		// now on the app thread
+		handle.View.Update(application.App, func(v *View, cx *app.Context[View]) any {
+			v.results = result
+			cx.Notify()
+			return nil
+		})
+	})
+})
+```
+
+`BackgroundExecutor.Timer` schedules a callback after a duration. The returned
+`BackgroundTask` has `Cancel`, `Done` and `Detach`. Cancellation is cooperative;
+a task must observe its context to stop early.
+
+The headless platform dispatches inline on the calling goroutine. Do not use it
+to test cross-goroutine handoff; the callback would run on the worker and the
+test would not exercise the real ordering.
+
+## Choosing where state lives
+
+| Scope | Where to keep it |
+| --- | --- |
+| One window's screen state | A field on the typed view. |
+| Shared document or model | A separate entity, observed by views. |
+| Application settings or theme | A global. |
+| Large immutable data | A field or global; wrap in an entity only when it changes. |
+| Ephemeral hover/focus | The element state or a view field, depending on lifetime. |
+
+Element state is the cheapest place for hover, pressed and scroll offsets.
+View state is for anything that survives a frame and affects logic. Entities
+are for sharing across windows. Globals are for app-wide singletons.
+
+Avoid package-level mutable state. Two windows can render the same view type,
+and a package variable would couple them in ways the type system cannot see.
+
+## Lifecycle
+
+An entity is created with `app.NewEntity` or by `OpenView`/`OpenWindow`. It is
+released when its last strong handle is dropped. Views created by the window
+are released when the window closes.
+
+If you create entities yourself, release the handle when the owner is done:
+
+```go
+doc := app.NewEntity(application.App, func(cx *app.Context[Document]) Document {
+	return Document{Title: "Untitled"}
+})
+// ... later
+doc.Release()
+```
+
+Handles are values: copying one does not increment the reference count. Use
+`Clone` before storing a handle in two owners, and release each owned reference
+exactly once. `OnRelease` is the place to clean up resources tied to an
+entity.
+
+## Common mistakes
+
+- **Updating during render.** Capture the updater and call it from a handler.
+- **Forgetting to notify.** A direct field write in a handler does not
+  schedule a frame; call the updater or `w.Refresh()`.
+- **Keeping a `*T` across frames.** Read it inside the update that needs it.
+- **Touching state from a goroutine.** Marshal back through the platform
+  dispatcher first.
+- **Mixing pointer and value events.** Subscribers match the exact type.
+- **Discarding a subscription and expecting cancellation.** Call `Cancel`.
+
+## Next steps
+
+- [Events and input](events.md): the handlers that change state.
+- [Applications and windows](windows.md): how views are opened and closed.
+- [Actions and keymaps](keymaps.md): commands that update shared state.

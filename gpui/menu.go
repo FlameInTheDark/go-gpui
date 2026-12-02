@@ -1,24 +1,23 @@
 package gpui
 
-// Menu types (upstream gpui::Menu / gpui::MenuItem from platform.rs,
-// re-exported at the crate root). Upstream builds native menus on macOS;
+// Menu types. Native menus are used on macOS;
 // the other platforms render an in-app menu bar (elements.MenuBar reads
 // the window's app menu). Items dispatch typed actions through the
 // window's action pipeline or a direct handler.
 
-// MenuItem is one entry of a menu (upstream MenuItem: Action /
+// MenuItem is one entry of a menu (MenuItem: Action /
 // Separator / Submenu).
 type MenuItem struct {
 	// Label is the displayed text ("" for separators).
 	Label string
 	// Action is a typed action value dispatched via DispatchAction on
-	// click (upstream MenuItem::Action(Box<dyn Action>)).
+	// click (MenuItem.Action(Box<dyn Action>)).
 	Action any
 	// Handler runs directly on click when Action is nil (the portable
 	// alternative for non-registered actions).
 	Handler func(w *Window)
 	// Keystroke is the binding hint displayed right-aligned (e.g.
-	// "ctrl+s"; upstream reads it from the keymap through the action
+	// "ctrl+s"; this implementation reads it from the keymap through the action
 	// name).
 	Keystroke string
 	// Separator renders a horizontal rule instead of an entry.
@@ -54,7 +53,7 @@ func MenuSeparator() MenuItem {
 	return MenuItem{Separator: true}
 }
 
-// Menu is one top-level menu (upstream Menu { name, items }).
+// Menu is one top-level menu (Menu { name, items }).
 type Menu struct {
 	// Name is the menu-bar title.
 	Name string
@@ -67,8 +66,8 @@ func NewMenu(name string, items ...MenuItem) Menu {
 	return Menu{Name: name, Items: items}
 }
 
-// SetAppMenu installs the window's application menu (upstream
-// App::menubar / cx.set_menus for the in-app bar on Windows/Linux).
+// SetAppMenu installs the window's application menu (
+// App.menubar / cx.set_menus for the in-app bar on Windows/Linux).
 func (w *Window) SetAppMenu(menus []Menu) {
 	w.appMenu = menus
 	w.dirty = true

@@ -51,7 +51,7 @@ func box(name string, f func(d *elements.Div) *elements.Div) *elements.Div {
 		BgColor(gc.RGB(0x4488ff).Hsla()))
 }
 
-// TestDivOnHoverFiresOnEnterAndLeave drives the hover pipeline (upstream
+// TestDivOnHoverFiresOnEnterAndLeave drives the hover pipeline (
 // on_hover): moving onto the element fires hovered=true exactly once, moving
 // off fires hovered=false exactly once, and stationary moves and idle moves
 // fire nothing.
@@ -72,7 +72,7 @@ func TestDivOnHoverFiresOnEnterAndLeave(t *testing.T) {
 	if len(events) != 0 {
 		t.Fatalf("hover fired before entering: %v", events)
 	}
-	// Enter (the box sits at (16,16) inside the padded root).
+	// Enter (the box sits at (16, 16) inside the padded root).
 	w.HandleInput(platform.MouseMoveEvent{Position: geometry.PointPixels(50, 40)})
 	if len(events) != 1 || !events[0] {
 		t.Fatalf("enter: want [true], got %v", events)
@@ -89,8 +89,8 @@ func TestDivOnHoverFiresOnEnterAndLeave(t *testing.T) {
 	}
 }
 
-// TestDivTooltipShowsAfterDelay exercises the tooltip state machine (upstream
-// active_tooltip: None -> WaitingForShow -> Visible): the tooltip stays
+// TestDivTooltipShowsAfterDelay exercises the tooltip state machine
+// (Hidden -> WaitingForShow -> Visible): the tooltip stays
 // hidden until the show delay elapses under a stationary hovering pointer,
 // becomes visible on a later frame, and hides when the pointer leaves.
 func TestDivTooltipShowsAfterDelay(t *testing.T) {
@@ -155,7 +155,7 @@ func TestDivTooltipPaintsPillAroundLabel(t *testing.T) {
 	t.Fatal("tooltip did not paint its background")
 }
 
-// TestDivDragAndDropDeliveredToTarget drives an in-app drag gesture (upstream
+// TestDivDragAndDropDeliveredToTarget drives an in-app drag gesture (
 // on_drag/on_drop): a press on the source plus a move beyond the drag
 // threshold starts the drag carrying the payload (with a feedback view), a
 // sub-threshold move does not, and releasing over a compatible target
@@ -191,7 +191,7 @@ func TestDivDragAndDropDeliveredToTarget(t *testing.T) {
 		return elements.NewDiv().Flex().Child(source).Child(target).Child(other)
 	})
 
-	// Press on the source (strictly inside its (0,0)-(100,50) bounds).
+	// Press on the source (strictly inside its (0, 0)-(100, 50) bounds).
 	w.HandleInput(platform.MouseDownEvent{Button: platform.ButtonLeft, Position: geometry.PointPixels(50, 40), ClickCount: 1})
 	// Sub-threshold move: no drag yet.
 	w.HandleInput(platform.MouseMoveEvent{Position: geometry.PointPixels(51, 40)})
@@ -222,7 +222,7 @@ func TestDivDragAndDropDeliveredToTarget(t *testing.T) {
 		t.Fatalf("drop delivered before release: %v", dropped)
 	}
 	// The drag-over style paints the target with the highlight color while
-	// the compatible drag hovers it (upstream drag_over styles).
+	// the compatible drag hovers it (drag_over styles).
 	if !paintedSolidQuad(w, dragOverColor) {
 		t.Fatal("drag-over style was not painted on the hovered target")
 	}
@@ -260,7 +260,7 @@ func paintedSolidQuad(w *gpui.Window, color gc.Hsla) bool {
 }
 
 // TestDivOnMouseDownOutFiresForOutsidePresses checks the dismiss pipeline
-// (upstream on_mouse_down_out): a press landing outside the element fires the
+// (on_mouse_down_out): a press landing outside the element fires the
 // handler with the press position — for any button, and over empty space or
 // other elements alike — while a press inside does not.
 func TestDivOnMouseDownOutFiresForOutsidePresses(t *testing.T) {
@@ -271,7 +271,7 @@ func TestDivOnMouseDownOutFiresForOutsidePresses(t *testing.T) {
 				outEvents = append(outEvents, ev.Position)
 			})
 		})
-		// Watcher occupies (0,0)-(100,50).
+		// Watcher occupies (0, 0)-(100, 50).
 		return elements.NewDiv().Child(watcher)
 	})
 
@@ -296,7 +296,7 @@ func TestDivOnMouseDownOutFiresForOutsidePresses(t *testing.T) {
 }
 
 // TestDivKeyboardClickOnFocusedElement verifies the keyboard click path
-// (upstream keyboard-invoked clicks on stateful divs): Enter and Space click
+// (keyboard-invoked clicks on stateful divs): Enter and Space click
 // a focused clickable div, other keys and modified keys do not, and a
 // blurred element is not clicked.
 func TestDivKeyboardClickOnFocusedElement(t *testing.T) {
@@ -330,7 +330,7 @@ func TestDivKeyboardClickOnFocusedElement(t *testing.T) {
 	if clicks != 2 {
 		t.Fatalf("unrelated key clicked the element (clicks=%d)", clicks)
 	}
-	// Modified enter does not (upstream requires bare enter/space).
+	// Modified enter does not (requires bare enter/space).
 	w.HandleInput(platform.KeyDownEvent{Keystroke: keymap.Keystroke{Modifiers: keymap.Modifiers{Control: true}, Key: "enter"}})
 	if clicks != 2 {
 		t.Fatalf("modified enter clicked the element (clicks=%d)", clicks)
@@ -343,7 +343,7 @@ func TestDivKeyboardClickOnFocusedElement(t *testing.T) {
 	}
 }
 
-// TestDivCursorStyleReachesWindow checks the cursor pipeline (upstream
+// TestDivCursorStyleReachesWindow checks the cursor pipeline (
 // mouse_cursor + window cursor resolution): a hovered element's cursor
 // request wins for the frame and the window reports it through LastCursor;
 // leaving falls back to the arrow.

@@ -21,20 +21,22 @@ type listState struct {
 	visibleFrom int
 	visibleTo   int
 	scrollTo    int
-	// scrollStrategy / scrollStrict refine scrollTo (upstream
+	// scrollStrategy / scrollStrict refine scrollTo (
 	// ScrollStrategy; ScrollTo keeps the legacy top placement).
 	scrollStrategy ScrollStrategy
 	scrollStrict   bool
 	// follow records that tail-follow mode (FollowBottom) is enabled;
 	// following records that the list is currently pinned to the bottom
-	// (upstream FollowState::Tail { is_following }).
+	// (FollowState.Tail { is_following }).
 	follow    bool
 	following bool
-	// lastHeight is the viewport height of the last layout (upstream
+	// lastHeight is the viewport height of the last layout (
 	// last_layout_bounds.size.height; used for viewport-range computations).
 	lastHeight float32
+	// lastWidth is the viewport width of the last layout.
+	lastWidth float32
 
-	// Scrollbar drag (upstream scrollbar_drag_start_height + the UI
+	// Scrollbar drag (scrollbar_drag_start_height + the UI
 	// scrollbar's drag tracking): while dragging, scrollMax stays frozen
 	// at the value captured when the drag began so overdraw measurement
 	// cannot shift the thumb under the pointer.
@@ -50,8 +52,8 @@ type scrollEvent = platformScrollEvent
 
 // items holds this frame's rendered elements.
 
-// List is a variable-height virtualized list (a condensed port of gpui's
-// list.rs: measure-as-you-scroll with cached item heights and overdraw).
+// List is a variable-height virtualized list: measure-as-you-scroll with
+// cached item heights and overdraw.
 type List struct {
 	st         *style.StyleRefinement
 	itemCount  int
@@ -63,13 +65,18 @@ type List struct {
 	currentHitbox gpui.Hitbox
 	// currentScrollbarHitbox is this frame's scrollbar grab-zone hitbox.
 	currentScrollbarHitbox gpui.HitboxID
-	// followMode enables tail-following (upstream FollowMode::Tail).
+	// followMode enables tail-following (FollowMode.Tail).
 	followMode bool
-	// onScroll is invoked after each paint with the scroll state (upstream
-	// ListState::set_scroll_handler / ListScrollEvent).
+	// onScroll is invoked after each paint with the scroll state (
+	// ListState.set_scroll_handler / ListScrollEvent).
 	onScroll func(logicalTop int, viewport int, total int)
 	// showScrollbar paints a track+thumb pair after the items.
 	showScrollbar bool
+	// measureWin is the window captured at RequestLayout for Measure.
+	measureWin *gpui.Window
+	// sharedState is an optional external state shared across frames and
+	// elements (ListState).
+	sharedState *ListState
 }
 
 // NewList creates a virtualized list of itemCount variable-height rows.
@@ -92,35 +99,48 @@ func (l *List) ElementID() gpui.ElementId { return gpui.NameElementId("list") }
 
 // RequestLayout implements Element.
 func (l *List) RequestLayout(w *gpui.Window) {
+	l.syncFromState()
 	l.ensureState(w)
 	st := style.DefaultStyle()
 	st.Refine(l.st)
 	st.Overflow[1] = style.OverflowScroll
-	w.RequestMeasuredLayout(st, func(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
-		// Total height from measured items; width from the definite axis.
-		if _, ok := available.IsDefiniteAxis(false); !ok && l.state.visibleTo == 0 {
-			// First pass: measure the first item to estimate.
-			if l.itemCount > 0 && l.renderItem != nil {
-				el := l.renderItem(0, w)
-				ms := w.MeasureElement(el)
-				l.state.itemHeights[0] = ms.Height.AsF32()
-				l.state.visibleFrom, l.state.visibleTo = 0, 1
-				return layout.SizeResult{Width: available.Width, Height: ms.Height.AsF32() * float32(l.itemCount)}
-			}
-			return layout.SizeResult{Width: available.Width, Height: 0}
-		}
-		total := float32(0)
-		for i := 0; i < l.itemCount; i++ {
-			if h, ok := l.state.itemHeights[i]; ok {
-				total += h
-			}
-		}
-		return layout.SizeResult{Width: available.Width, Height: total}
-	})
+	l.measureWin = w
+	w.RequestMeasuredLayoutWith(st, l)
 	l.flushState(w)
 }
 
+// Measure implements [layout.Measured].
+func (l *List) Measure(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
+	w := l.measureWin
+	// Total height from measured items; width from the definite axis.
+	if _, ok := available.IsDefiniteAxis(false); !ok && l.state.visibleTo == 0 {
+		// First pass: measure the first item to estimate.
+		if l.itemCount > 0 && l.renderItem != nil {
+			el := l.renderItem(0, w)
+			ms := w.MeasureElement(el)
+			l.state.itemHeights[0] = ms.Height.AsF32()
+			l.state.visibleFrom, l.state.visibleTo = 0, 1
+			return layout.SizeResult{Width: available.Width, Height: ms.Height.AsF32() * float32(l.itemCount)}
+		}
+		return layout.SizeResult{Width: available.Width, Height: 0}
+	}
+	total := float32(0)
+	for i := 0; i < l.itemCount; i++ {
+		if h, ok := l.state.itemHeights[i]; ok {
+			total += h
+		}
+	}
+	return layout.SizeResult{Width: available.Width, Height: total}
+}
+
 func (l *List) ensureState(w *gpui.Window) {
+	if l.sharedState != nil {
+		if l.sharedState.inner == nil {
+			l.sharedState.inner = &listState{itemHeights: map[int]float32{}, scrollTo: -1}
+		}
+		l.state = l.sharedState.inner
+		return
+	}
 	if l.state == nil {
 		l.state = &listState{itemHeights: map[int]float32{}}
 	}
@@ -136,7 +156,7 @@ func (l *List) flushState(w *gpui.Window) {
 	})
 }
 
-// loadState restores persisted state (upstream list keeps ListState in
+// loadState restores persisted state (list keeps ListState in
 // element state keyed by the global element id).
 func (l *List) loadState(w *gpui.Window) {
 	if l.state != nil {
@@ -154,13 +174,13 @@ func (l *List) loadState(w *gpui.Window) {
 }
 
 // ScrollTo scrolls to an item index, placing it at the top of the
-// viewport (upstream scroll_to with ScrollStrategy::Top).
+// viewport (scroll_to with ScrollStrategy.Top).
 func (l *List) ScrollTo(ix int) {
 	l.ScrollToStrategy(ix, ScrollTop)
 }
 
 // ScrollToStrategy scrolls an item into view with the given placement
-// strategy (upstream list scroll_to(ix, strategy)).
+// strategy (list scroll_to(ix, strategy)).
 func (l *List) ScrollToStrategy(ix int, strategy ScrollStrategy) {
 	if l.state == nil {
 		l.state = &listState{itemHeights: map[int]float32{}, scrollTo: -1}
@@ -168,8 +188,8 @@ func (l *List) ScrollToStrategy(ix int, strategy ScrollStrategy) {
 	l.state.scrollTo = ix
 	l.state.scrollStrategy = strategy
 	l.state.scrollStrict = false
-	// Scrolling to an item above the end stops tail-following (upstream
-	// ListState::scroll_to stops following when the target is below the
+	// Scrolling to an item above the end stops tail-following (
+	// ListState.scroll_to stops following when the target is below the
 	// last item).
 	if ix < l.itemCount {
 		l.state.following = false
@@ -177,13 +197,13 @@ func (l *List) ScrollToStrategy(ix int, strategy ScrollStrategy) {
 }
 
 // ScrollToStrict scrolls an item into view even when already visible
-// (upstream scroll_to_strict).
+// (scroll_to_strict).
 func (l *List) ScrollToStrict(ix int, strategy ScrollStrategy) {
 	l.ScrollToStrategy(ix, strategy)
 	l.state.scrollStrict = true
 }
 
-// SetItemCount changes the item count (upstream ListState::splice/reset,
+// SetItemCount changes the item count (ListState.splice/reset,
 // condensed to a plain count update: callers grow the list and the next
 // frame re-walks the items).
 func (l *List) SetItemCount(n int) {
@@ -191,22 +211,32 @@ func (l *List) SetItemCount(n int) {
 		n = 0
 	}
 	l.itemCount = n
+	if l.sharedState != nil {
+		l.sharedState.SetItemCount(n)
+	}
 }
 
-// FollowBottom enables tail-follow mode (upstream ListState::set_follow_mode
-// with FollowMode::Tail): while the view is at the bottom, newly added items
+// FollowBottom enables tail-follow mode (ListState.set_follow_mode
+// with FollowMode.Tail): while the view is at the bottom, newly added items
 // keep it pinned there, and scrolling back to the bottom re-engages the
 // pinning after the user scrolled away.
 func (l *List) FollowBottom() *List {
 	l.followMode = true
+	if l.sharedState != nil {
+		l.sharedState.SetFollowMode(FollowTail)
+		l.syncFromState()
+	}
 	return l
 }
 
-// Unfollow disables tail-follow mode entirely (upstream set_follow_mode with
-// FollowMode::Normal): the list stops pinning to the bottom and the current
+// Unfollow disables tail-follow mode entirely (set_follow_mode with
+// FollowMode.Normal): the list stops pinning to the bottom and the current
 // scroll position is kept.
 func (l *List) Unfollow() *List {
 	l.followMode = false
+	if l.sharedState != nil {
+		l.sharedState.SetFollowMode(FollowNormal)
+	}
 	if l.state != nil {
 		l.state.following = false
 	}
@@ -214,9 +244,8 @@ func (l *List) Unfollow() *List {
 }
 
 // OnScrollHandler sets a handler called after each paint with the scroll
-// state (upstream ListState::set_scroll_handler receives a ListScrollEvent;
-// the condensed port passes the index of the item at the top of the
-// viewport, the number of visible items and the total item count).
+// state. The handler receives the index of the item at the top of the
+// viewport, the number of visible items and the total item count.
 func (l *List) OnScrollHandler(f func(logicalTop int, viewport int, total int)) *List {
 	l.onScroll = f
 	return l
@@ -224,8 +253,8 @@ func (l *List) OnScrollHandler(f func(logicalTop int, viewport int, total int)) 
 
 // WithScrollbar paints a thin track+thumb quad pair from the current scroll
 // offsets after the items. The scrollbar is paint-only: it registers no
-// hitbox and never intercepts the mouse (upstream list.rs paints a
-// scrollbar-driven offset surface; the port leaves drag interaction to the
+// hitbox and never intercepts the mouse (paints a
+// scrollbar-driven offset surface; this implementation leaves drag interaction to the
 // host element).
 func (l *List) WithScrollbar() *List {
 	l.showScrollbar = true
@@ -233,12 +262,12 @@ func (l *List) WithScrollbar() *List {
 }
 
 // IsFollowingTail reports whether the list is currently pinned to the bottom
-// (upstream ListState::is_following_tail).
+// (ListState.is_following_tail).
 func (l *List) IsFollowingTail() bool {
 	return l.state != nil && l.state.following
 }
 
-// ListOffset is the scroll position anchored to an item (upstream
+// ListOffset is the scroll position anchored to an item (
 // ListOffset: the item at the top of the viewport plus the pixels scrolled
 // into it).
 type ListOffset struct {
@@ -248,7 +277,7 @@ type ListOffset struct {
 
 // LogicalScrollOffset returns the full logical scroll position: the index of
 // the item at the top of the viewport and how far into it the viewport
-// starts (upstream ListState::logical_scroll_top / ListOffset). Unmeasured
+// starts (ListState.logical_scroll_top / ListOffset). Unmeasured
 // items count with the average measured height.
 func (l *List) LogicalScrollOffset() ListOffset {
 	if l.state == nil {
@@ -274,9 +303,8 @@ func (l *List) LogicalScrollOffset() ListOffset {
 }
 
 // LogicalScrollTop returns the index of the item at the top of the viewport
-// (upstream ListState::logical_scroll_top returns a ListOffset{item_ix,
-// offset_in_item}; the condensed port exposes the item index only, and
-// returns the item count when the view is pinned past the end). Unmeasured
+// (the item index only, and the item count when the view is pinned past the
+// end). Unmeasured
 // items count with the average measured height.
 func (l *List) LogicalScrollTop() int {
 	if l.state == nil {
@@ -285,7 +313,7 @@ func (l *List) LogicalScrollTop() int {
 	from, to := l.viewportRange()
 	if to <= from {
 		// The scroll top is past the measured content: the view is at the
-		// end (upstream returns item_ix = count for the end anchor).
+		// end (returns item_ix = count for the end anchor).
 		return l.itemCount
 	}
 	return from
@@ -301,13 +329,14 @@ func (l *List) VisibleRange() (int, int) {
 
 // Prepaint implements Element.
 func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
+	l.syncFromState()
 	l.loadState(w)
 	st := style.DefaultStyle()
 	st.Refine(l.st)
 	l.currentHitbox = w.InsertHitbox(bounds, gpui.HitboxNormal)
 
 	// Sync the follow mode into the persisted state. Enabling it starts
-	// following immediately (upstream set_follow_mode(FollowMode::Tail)
+	// following immediately (set_follow_mode(FollowMode.Tail)
 	// engages the tail on the spot); disabling it stops the pinning.
 	if l.followMode != l.state.follow {
 		l.state.follow = l.followMode
@@ -323,7 +352,7 @@ func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 	top := -l.state.scroll
 	from, to := l.state.visibleFrom, l.state.visibleTo
 
-	// Jump-scroll request (upstream scroll_to with ScrollStrategy:
+	// Jump-scroll request (scroll_to with ScrollStrategy:
 	// Top/Center/Bottom/Nearest over the measured-height walk).
 	if l.state.scrollTo >= 0 {
 		itemTop := float32(0)
@@ -378,10 +407,10 @@ func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 		l.state.scrollTo = -1
 	}
 
-	// Follow semantics (upstream list.rs FollowMode::Tail): while following,
+	// Follow semantics (FollowMode.Tail): while following,
 	// the scroll anchor is the end of the list (ListOffset{item_ix: count,
 	// offset_in_item: 0}), so a growing list keeps the view pinned to the
-	// bottom. The port estimates the total height from the cached
+	// bottom. The implementation estimates the total height from the cached
 	// measurements (average height for unmeasured items) to start the walk
 	// near the bottom; the walk measures the trailing items and the scroll
 	// is re-pinned to the measured end below.
@@ -458,9 +487,9 @@ func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 	}
 	l.state.visibleFrom, l.state.visibleTo = from, to
 	// The scroll extent is the FULL list: measured heights plus the
-	// average-measured estimate for unmeasured items (upstream
+	// average-measured estimate for unmeasured items (
 	// max_scroll_offset walks the sum tree, which holds base-height
-	// estimates for every item — ListState::new(base_item_height)).
+	// estimates for every item — ListState.new(base_item_height)).
 	// Mapping only the walked window would make the scrollbar cover a
 	// fraction of the list that grows as items are discovered.
 	l.state.scrollMax = estimateTotalHeight(l.state.itemHeights, l.itemCount) - height
@@ -468,8 +497,9 @@ func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 		l.state.scrollMax = 0
 	}
 	l.state.lastHeight = height
+	l.state.lastWidth = bounds.Size.Width.AsF32()
 
-	// Follow re-engage and re-pin (upstream layout(): when the scroll
+	// Follow re-engage and re-pin (layout: when the scroll
 	// position has returned to the bottom -- scroll_offset +
 	// available_height >= total_height - 1 -- following re-engages; while
 	// following, the scroll stays pinned to the measured end of the
@@ -491,10 +521,12 @@ func (l *List) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 		}
 	}
 	l.flushState(w)
+	l.syncToState()
 }
 
 // Paint implements Element.
 func (l *List) Paint(w *gpui.Window) {
+	l.syncFromState()
 	l.loadState(w)
 	bounds := w.ElementBounds(l)
 	mask := w.ContentMask()
@@ -509,12 +541,21 @@ func (l *List) Paint(w *gpui.Window) {
 	})
 	l.items = nil
 
-	// Report the scroll state after each paint (upstream set_scroll_handler
-	// fires with a ListScrollEvent; the port passes the logical scroll top
+	// Report the scroll state after each paint (set_scroll_handler
+	// fires with a ListScrollEvent; this implementation passes the logical scroll top
 	// item index, the visible item count and the total item count).
 	if l.onScroll != nil {
 		from, to := l.viewportRange()
 		l.onScroll(l.LogicalScrollTop(), to-from, l.itemCount)
+	}
+	if l.sharedState != nil && l.sharedState.scrollHandler != nil {
+		from, to := l.viewportRange()
+		l.sharedState.scrollHandler(ListScrollEvent{
+			VisibleRange:    [2]int{from, to},
+			Count:           to - from,
+			IsScrolled:      l.state != nil && l.state.scrollTop > 0,
+			IsFollowingTail: l.state != nil && l.state.following,
+		})
 	}
 
 	// Scroll handling.
@@ -527,7 +568,7 @@ func (l *List) Paint(w *gpui.Window) {
 			}
 			e := ev.(platformScrollEvent)
 			delta := e.Delta.PixelDelta(geometry.Px(20))
-			// Scrolling away from the bottom stops tail-following (upstream
+			// Scrolling away from the bottom stops tail-following (
 			// paint_scroll: delta.y > 0 stops following).
 			if delta.Y.AsF32() > 0 && state.follow {
 				state.following = false
@@ -547,17 +588,17 @@ func (l *List) Paint(w *gpui.Window) {
 }
 
 // paintScrollbar draws a thin track+thumb quad pair at the right edge of the
-// list from the current scroll offsets (upstream list.rs scrollbar), with a
+// list from the current scroll offsets (scrollbar), with a
 // hitbox over the track making the thumb draggable and the track
-// click-to-jump (upstream: the scrollbar is a separate UI element driving
-// ListState::set_offset_from_scrollbar / scrollbar_drag_started).
+// click-to-jump (the scrollbar is a separate UI element driving
+// ListState.set_offset_from_scrollbar / scrollbar_drag_started).
 func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
 	if !l.showScrollbar || l.state == nil || l.state.scrollMax <= 0 {
 		return
 	}
 	width := geometry.Px(6)
 	// The interaction zone is wider than the painted thumb for easier
-	// grabbing (upstream SCROLLBAR_GRAB_ZONE_WIDTH).
+	// grabbing (SCROLLBAR_GRAB_ZONE_WIDTH).
 	grabWidth := geometry.Px(12)
 	track := geometry.Bounds[geometry.Pixels]{
 		Origin: geometry.Point[geometry.Pixels]{X: bounds.Right().Sub(width), Y: bounds.Origin.Y},
@@ -566,14 +607,14 @@ func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pi
 	w.PaintQuad(scrollbarStyle(gc.Black().Opacity(0.08)), track)
 
 	// While dragging, the thumb maps against the scroll extent frozen at
-	// drag start (upstream scrollbar_drag_started).
+	// drag start (scrollbar_drag_started).
 	scrollMax := l.state.scrollMax
 	if l.state.scrollbarDragging && l.state.dragBaseMax > 0 {
 		scrollMax = l.state.dragBaseMax
 	}
 
 	// Thumb proportional to the visible fraction of the content, sliding
-	// with the scroll offset (upstream scrollbar offsets).
+	// with the scroll offset (scrollbar offsets).
 	viewport := bounds.Size.Height.AsF32()
 	content := scrollMax + viewport
 	thumbH := viewport * (viewport / content)
@@ -599,7 +640,7 @@ func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pi
 	w.PaintQuad(scrollbarStyle(gc.Black().Opacity(thumbOpacity)), thumb)
 
 	// Interaction: a hitbox over the grab zone. Pressing inside the thumb
-	// starts a drag; pressing the track jumps toward the press (upstream
+	// starts a drag; pressing the track jumps toward the press (
 	// scrollbar drag / track click).
 	grab := track
 	grab.Origin.X = bounds.Right().Sub(grabWidth)
@@ -632,7 +673,7 @@ func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pi
 			l.state.scroll = -l.state.scrollMax
 			l.state.scrollTop = l.state.scrollMax
 		}
-		// Manual positioning abandons tail-following (upstream stops
+		// Manual positioning abandons tail-following (stops
 		// following on any upward scroll; scrollbar drags always detach).
 		l.state.following = false
 		l.flushState(w)
@@ -669,7 +710,7 @@ func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pi
 			return
 		}
 		// Drag math against the frozen extent: the thumb stays under the
-		// pointer even as overdraw measures new items (upstream
+		// pointer even as overdraw measures new items (
 		// scrollbar_drag_started contract).
 		delta := e.Position.Y.AsF32() - l.state.dragStartY
 		newTop := l.state.dragStartScroll + delta/travel*scrollMax
@@ -695,15 +736,15 @@ func (l *List) paintScrollbar(w *gpui.Window, bounds geometry.Bounds[geometry.Pi
 }
 
 // IsScrollbarDragging reports whether the scrollbar thumb is currently
-// being dragged (upstream ListState::is_scrollbar_dragging); consumers use
+// being dragged (ListState.is_scrollbar_dragging); consumers use
 // it to suppress auto-scroll behavior during manual positioning.
 func (l *List) IsScrollbarDragging() bool {
 	return l.state != nil && l.state.scrollbarDragging
 }
 
 // viewportRange computes the strict range of items intersecting the viewport
-// [scrollTop, scrollTop+height) from the cached heights (upstream
-// ListState::visible_range, used by the scroll handler). Unmeasured items
+// [scrollTop, scrollTop+height) from the cached heights (
+// ListState.visible_range, used by the scroll handler). Unmeasured items
 // count with the average measured height.
 func (l *List) viewportRange() (int, int) {
 	if l.state == nil {
@@ -739,8 +780,8 @@ func (l *List) viewportRange() (int, int) {
 }
 
 // estimateTotalHeight sums the cached heights of the first count items,
-// estimating unmeasured ones with the average measured height (the port's
-// equivalent of upstream walking from the end anchor with a sum tree).
+// estimating unmeasured ones with the average measured height.
+
 func estimateTotalHeight(heights map[int]float32, count int) float32 {
 	total, n := float32(0), 0
 	for i := 0; i < count; i++ {

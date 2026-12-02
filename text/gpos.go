@@ -8,14 +8,14 @@ import (
 // mark-to-mark attachment, plus the contextual wrappers around them. All
 // values are accumulated in design units on the shaping buffer.
 
-// valueRecord is one GPOS value record (only the fields the port uses; the
+// valueRecord is one GPOS value record (only the fields this implementation uses; the
 // device/variation offsets of format 3 are ignored).
 type valueRecord struct {
 	xPlacement, yPlacement int
 	xAdvance, yAdvance     int
 }
 
-// readValueRecord reads a value record at d[off:] and returns it with its
+// readValueRecord reads a value record at d[off: ] and returns it with its
 // byte size (0 when the format is empty).
 func readValueRecord(d []byte, off int, format uint16) (valueRecord, int) {
 	var v valueRecord
@@ -36,7 +36,7 @@ func readValueRecord(d []byte, off int, format uint16) (valueRecord, int) {
 }
 
 // applyGPOSFeature applies one GPOS feature's lookups over the buffer. Each
-// lookup runs as its own pass (upstream semantics): every position where the
+// lookup runs as its own pass (semantics): every position where the
 // lookup matches is positioned.
 func (sh *shaper) applyGPOSFeature(tag string) {
 	for _, li := range sh.gpos.FeatureLookupsScript(tag, sh.script) {
@@ -217,7 +217,7 @@ func (sh *shaper) gposPair(lk sfnt.Lookup, sub sfnt.Subtable, pos int) int {
 // anchor is one GPOS anchor point (design units, y up).
 type anchor struct{ x, y int }
 
-// parseAnchor reads an anchor table at d[off:] (formats 1-3; device
+// parseAnchor reads an anchor table at d[off: ] (formats 1-3; device
 // correction in format 3 is ignored — no hinting).
 func parseAnchor(d []byte, off int) (anchor, bool) {
 	if off+6 > len(d) {
@@ -504,7 +504,7 @@ func (sh *shaper) joiningNeighbor(pos int, dir int) int {
 
 // gposMarkLig applies MarkToLigature attachment at pos: the mark attaches to
 // an anchor of one component of the preceding ligature glyph (the component
-// recorded during ligature substitution, upstream lig_comp).
+// recorded during ligature substitution).
 func (sh *shaper) gposMarkLig(sub sfnt.Subtable, pos int) bool {
 	d := sub.Data
 	if len(d) < 12 {
@@ -592,7 +592,7 @@ func (sh *shaper) gposMarkLig(sub sfnt.Subtable, pos int) bool {
 }
 
 // fallbackMarkPositioning positions marks the font did not attach (no GPOS
-// data matched) the way upstream's fallback shaper does: a zero-advance
+// data matched) the way the fallback shaper does: a zero-advance
 // combining mark centers over its base (half the base advance), stacked on
 // top of earlier marks on the same base.
 func (sh *shaper) fallbackMarkPositioning() {
@@ -626,7 +626,7 @@ func (sh *shaper) fallbackMarkPositioning() {
 			continue
 		}
 		// Center over the base; stack over previously attached marks
-		// (upstream's fallback stacking keeps repeated marks apart).
+		// (the fallback stacking keeps repeated marks apart).
 		stack := 0
 		for j := i - 1; j >= 0; j-- {
 			if sh.buf[j].attached && sh.buf[j].baseIdx == base {

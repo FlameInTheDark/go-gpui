@@ -10,9 +10,9 @@ import (
 	"github.com/FlameInTheDark/go-gpui/text"
 )
 
-// Debug overlay (upstream: the upstream editor's dev overlay / debug HUD — not ported
-// upstream as a library feature, but the frame statistics this records
-// mirror the upstream profiler's counters). Enable with
+// Debug overlay (the editor's dev overlay / debug HUD — not implemented
+// this implementation as a library feature, but the frame statistics this records
+// mirror the profiler's counters). Enable with
 // SetDebugOverlay(true) or the GPUI_DEBUG=1 environment variable.
 
 // debugFrameStats carries one frame's measurements.

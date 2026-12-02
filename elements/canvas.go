@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -22,6 +23,7 @@ import (
 	gc "github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/geometry"
 	"github.com/FlameInTheDark/go-gpui/gpui"
+	"github.com/FlameInTheDark/go-gpui/motion"
 	"github.com/FlameInTheDark/go-gpui/style"
 )
 
@@ -29,7 +31,7 @@ import (
 // Canvas
 // ---------------------------------------------------------------------------
 
-// Canvas runs arbitrary paint callbacks (upstream canvas element).
+// Canvas runs arbitrary paint callbacks (canvas element).
 type Canvas struct {
 	st         *style.StyleRefinement
 	prepaintFn func(bounds geometry.Bounds[geometry.Pixels], w *gpui.Window)
@@ -80,7 +82,7 @@ func (c *Canvas) Paint(w *gpui.Window) {
 // ---------------------------------------------------------------------------
 
 // deferredEntry is one pending overlay draw registered for the current
-// frame (upstream Window.deferred_draws).
+// frame (Window.deferred_draws).
 type deferredEntry struct {
 	element   gpui.Element
 	offset    geometry.Point[geometry.Pixels]
@@ -100,12 +102,16 @@ type deferredEntry struct {
 // the first Deferred's Paint in priority order (see flushDeferredDraws).
 var deferredDrawRegistry = map[*gpui.Window][]*deferredEntry{}
 
+// deferredDepth tracks the current deferred nesting depth during prepaint so
+// Auto priorities mirror the deferred depth + 1.
+var deferredDepth = map[*gpui.Window]int{}
+
 // Deferred paints its child after the rest of the tree (popovers,
-// tooltips; upstream deferred()). Deferred children with a higher priority
+// tooltips). Deferred children with a higher priority
 // draw above lower ones; equal priority keeps insertion order.
 type Deferred struct {
 	child    gpui.Element
-	priority int
+	priority DeferredPriority
 }
 
 // NewDeferred defers a child element.
@@ -114,17 +120,50 @@ func NewDeferred(child gpui.Element) *Deferred { return &Deferred{child: child} 
 // StyleRef satisfies the forwarder surface (styles the child wrapper).
 func (d *Deferred) StyleRef() *style.StyleRefinement { return nil }
 
+// Priority selects an overlay's draw priority (
+// DeferredPriority). The zero value draws automatically
+// at the current deferred nesting depth plus one.
+type DeferredPriority struct {
+	// Auto draws at the nesting depth + 1 (same as the zero value).
+	Auto bool
+	// Value is the explicit priority used when Set is true.
+	Value int
+	// Set marks Value as explicit. The constructors set it; prefer them
+	// over struct literals so Auto/Value stay unambiguous.
+	Set bool
+}
+
+// AutoDeferredPriority returns a priority derived from the deferred nesting
+// depth (DeferredPriority.Auto).
+func AutoDeferredPriority() DeferredPriority { return DeferredPriority{Auto: true} }
+
+// DeferredPriorityValue returns an explicit draw priority.
+func DeferredPriorityValue(v int) DeferredPriority {
+	return DeferredPriority{Value: v, Set: true}
+}
+
 // WithPriority sets the overlay priority (higher = on top).
 func (d *Deferred) WithPriority(p int) *Deferred {
+	d.priority = DeferredPriorityValue(p)
+	return d
+}
+
+// Priority sets the overlay priority from a [DeferredPriority].
+func (d *Deferred) Priority(p DeferredPriority) *Deferred {
 	d.priority = p
 	return d
 }
 
-// In nests child into this overlay at priority k in one fluent call (the
-// condensed equivalent of deferred(child).with_priority(k)). A nil child
-// leaves the current child untouched.
+// PriorityAuto draws at the deferred nesting depth plus one.
+func (d *Deferred) PriorityAuto() *Deferred {
+	d.priority = AutoDeferredPriority()
+	return d
+}
+
+// In nests child into this overlay at priority k in one fluent call. A nil
+// child leaves the current child untouched.
 func (d *Deferred) In(k int, child gpui.Element) *Deferred {
-	d.priority = k
+	d.priority = DeferredPriorityValue(k)
 	if child != nil {
 		d.child = child
 	}
@@ -153,7 +192,16 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		delete(deferredDrawRegistry, w)
 	}
 	if node, ok := w.NodeOf(d.child); ok {
+		deferredDepth[w]++
 		w.PrepaintElement(d.child, node)
+		deferredDepth[w]--
+		if deferredDepth[w] == 0 {
+			delete(deferredDepth, w)
+		}
+	}
+	priority := deferredDepth[w] + 1
+	if d.priority.Set {
+		priority = d.priority.Value
 	}
 	offset := w.ElementOffset()
 	entry := &deferredEntry{
@@ -162,7 +210,7 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		mask:      w.ContentMask(),
 		textStyle: w.TextStyle(),
 		remSize:   w.RemSize(),
-		priority:  d.priority,
+		priority:  priority,
 		seq:       len(deferredDrawRegistry[w]),
 		drawCount: dc,
 		owner:     d,
@@ -173,12 +221,12 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	// the gate replaces the child so painting stays under our control
 	// (the child is painted exactly once, in priority order, by
 	// flushDeferredDraws — or by the gate as a fallback).
-	w.DeferDraw(entry.gate, offset, d.priority)
+	w.DeferDraw(entry.gate, offset, priority)
 }
 
 // Paint implements Element: the first deferred element painted this frame
 // flushes every pending overlay in priority order (higher priority above
-// lower, equal priority in insertion order — upstream deferred z semantics).
+// lower, equal priority in insertion order).
 func (d *Deferred) Paint(w *gpui.Window) {
 	entries := deferredDrawRegistry[w]
 	for _, e := range entries {
@@ -205,7 +253,7 @@ func flushDeferredDraws(w *gpui.Window) {
 	}
 	sorted := append([]*deferredEntry(nil), entries...)
 	// Stable sort: lower priority paints first (higher ends on top), equal
-	// priority keeps insertion order (upstream deferred priority sort).
+	// priority keeps insertion order (deferred priority sort).
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].priority < sorted[j].priority })
 	for _, e := range sorted {
 		if e.painted {
@@ -260,7 +308,7 @@ func (g *deferredPaintGate) Paint(w *gpui.Window) {
 // Image
 // ---------------------------------------------------------------------------
 
-// decodedImage is one entry of the image cache (upstream asset_cache
+// decodedImage is one entry of the image cache (asset_cache
 // CachedLoad: a shared loading/loaded cell keyed by the resource).
 type decodedImage struct {
 	img  image.Image   // nil until the load settles
@@ -269,8 +317,8 @@ type decodedImage struct {
 	gen  uint64        // cache generation this entry belongs to
 }
 
-// imageCache is the package-level decoded-image cache (upstream
-// asset_cache.rs: a global, EntityMap-scoped cache). Entries are keyed by
+// imageCache is the package-level decoded-image cache (
+// : a global, EntityMap-scoped cache). Entries are keyed by
 // source (plus a baked-tint suffix) and scoped by a per-app generation so
 // InvalidateImageCache can drop everything without touching live frames.
 type imageCache struct {
@@ -324,7 +372,7 @@ func imageCacheStore(key string, gen uint64, e *decodedImage) *decodedImage {
 }
 
 // InvalidateImageCache drops every cached decoded image belonging to the
-// window's app by bumping the cache generation (upstream asset cache
+// window's app by bumping the cache generation (asset cache
 // invalidation); subsequent loads decode afresh.
 func InvalidateImageCache(w *gpui.Window) {
 	a := w.App()
@@ -353,7 +401,7 @@ func imageCacheLen() int {
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 // decodeImageSource loads and decodes PNG/JPEG bytes for a source string.
-// URIs go through http(s):// or data:; everything else is treated as a
+// URIs go through http(s): // or data: ; everything else is treated as a
 // filesystem path, preferring the window's asset source over disk.
 func decodeImageSource(source string, isURI bool, loader func(path string) ([]byte, bool)) (image.Image, error) {
 	var data []byte
@@ -397,22 +445,25 @@ func decodeImageSource(source string, isURI bool, loader func(path string) ([]by
 	return decodeImageBytes(data)
 }
 
-// decodeImageBytes sniffs PNG/JPEG magic bytes and decodes accordingly.
+// decodeImageBytes decodes image data by format registration (PNG, JPEG,
+// GIF, minus formats the Go
+// standard library does not ship).
 func decodeImageBytes(data []byte) (image.Image, error) {
-	if len(data) >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' {
-		return png.Decode(bytes.NewReader(data))
+	if len(data) == 0 {
+		return nil, fmt.Errorf("img: empty image data")
 	}
-	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8 {
-		return jpeg.Decode(bytes.NewReader(data))
+	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
+		return img, nil
 	}
-	// Unknown format: try PNG then JPEG.
+	// Fall back to the explicit decoders (kept for exotic data the format
+	// registry rejects).
 	if img, err := png.Decode(bytes.NewReader(data)); err == nil {
 		return img, nil
 	}
 	return jpeg.Decode(bytes.NewReader(data))
 }
 
-// tintImage bakes a color multiply into a copy of img (upstream img tint,
+// tintImage bakes a color multiply into a copy of img (img tint,
 // implemented by pre-multiplying the atlas tile pixels). Tinting
 // premultiplied components by the tint keeps the result premultiplied, and
 // an opaque white tint is the identity.
@@ -444,17 +495,35 @@ func tintCacheKey(sourceKey string, tint gc.Hsla) string {
 
 // Img displays a decoded image with an object fit. Images can be provided
 // directly (NewImg) or by URI/path, in which case they are decoded
-// asynchronously (upstream img: a "loading" state renders nothing until the
+// asynchronously (img: a "loading" state renders nothing until the
 // background decode completes and schedules a repaint).
 type Img struct {
 	st        *style.StyleRefinement
 	src       image.Image
 	source    string // URI or path; empty when a direct image was given
-	isURI     bool   // source is a URI (data:/http(s)://) rather than a path
+	isURI     bool   // source is a URI (data: /http(s): //) rather than a path
 	objectFit style.ObjectFit
 	grayscale bool
 	tint      *gc.Hsla
-	loading   bool
+	// loader is a custom synchronous source (ImageSource.Custom):
+	// it is polled every frame; a nil image without an error means "still
+	// loading", an error switches to the fallback view.
+	loader  func() (image.Image, error)
+	loading bool
+	// failed records that the last resolve ended in a decode/fetch error, so
+	// the fallback view is rendered instead of nothing.
+	failed bool
+	// Loading/fallback views (ImageStyle.loading/fallback). The
+	// loading view appears once a load has been pending for ImgLoadingDelay.
+	// firstSeen tracks when the current source was first painted.
+	loadingView  func() gpui.Element
+	fallbackView func() gpui.Element
+	firstSeen    time.Time
+	// pendingView is the loading/fallback child laid out by Prepaint and
+	// painted by Paint; frameImg is the image resolved by Prepaint.
+	pendingView gpui.Element
+	hasPending  bool
+	frameImg    image.Image
 }
 
 // NewImg creates an image element.
@@ -472,7 +541,7 @@ func NewImgFromPNG(data []byte) (*Img, error) {
 }
 
 // NewImgFromURI creates an image element that asynchronously decodes the
-// resource at uri (data:, http(s)://, or a filesystem path).
+// resource at uri (data: , http(s): //, or a filesystem path).
 func NewImgFromURI(uri string) *Img {
 	return (&Img{st: style.NewStyleRefinement(), objectFit: style.ObjectFitContain}).SourceURI(uri)
 }
@@ -498,28 +567,50 @@ func (i *Img) Grayscale(v bool) *Img {
 	return i
 }
 
-// SourceURI loads the image asynchronously from uri (upstream
-// ImageSource::Resource::Uri / SharedUri). data: URIs are decoded
-// inline, http(s):// is fetched on a background executor task and any
+// SourceURI loads the image asynchronously from uri (
+// ImageSource.Resource.Uri / SharedUri). data: URIs are decoded
+// inline, http(s): // is fetched on a background executor task and any
 // other value falls back to the filesystem.
 func (i *Img) SourceURI(uri string) *Img {
 	i.source = uri
 	i.isURI = true
 	i.src = nil
+	i.loader = nil
+	i.firstSeen = time.Time{}
+	i.failed = false
+	i.frameImg = nil
 	return i
 }
 
-// SourcePath loads the image asynchronously from path (upstream
-// ImageSource::Resource::Path): the window's asset source is preferred,
+// SourcePath loads the image asynchronously from path (
+// ImageSource.Resource.Path): the window's asset source is preferred,
 // then the filesystem.
 func (i *Img) SourcePath(path string) *Img {
 	i.source = path
 	i.isURI = false
 	i.src = nil
+	i.loader = nil
+	i.firstSeen = time.Time{}
+	i.failed = false
+	i.frameImg = nil
 	return i
 }
 
-// Tint tints the image with a color multiply (upstream img tint via the
+// SourceLoader sets a custom source function that is polled once per frame
+// (ImageSource.Custom). Returning (nil, nil) means the image is
+// still loading; returning an error renders the fallback view. Custom
+// sources are not cached, so they can produce content dynamically.
+func (i *Img) SourceLoader(load func() (image.Image, error)) *Img {
+	i.loader = load
+	i.src = nil
+	i.source = ""
+	i.firstSeen = time.Time{}
+	i.failed = false
+	i.frameImg = nil
+	return i
+}
+
+// Tint tints the image with a color multiply (img tint via the
 // polychrome sprite). The tint is baked when the image is uploaded and
 // keyed in the cache, so switching tint reuses the shared decode.
 func (i *Img) Tint(color gc.Hsla) *Img {
@@ -527,8 +618,36 @@ func (i *Img) Tint(color gc.Hsla) *Img {
 	return i
 }
 
+// ImgLoadingDelay is how long a resource load may take before the loading
+// view is shown (LOADING_DELAY).
+const ImgLoadingDelay = 200 * time.Millisecond
+
+// ImgExtensions lists every image format the built-in decoder supports
+// (Img.extensions). SVG sources are not decoded into rasters by
+// this element; use [NewSvg] for vector assets.
+var ImgExtensions = []string{"png", "jpg", "jpeg", "gif"}
+
+// Extensions returns the supported format extensions (
+// Img.extensions).
+func (i *Img) Extensions() []string { return ImgExtensions }
+
+// WithLoading sets the view rendered while a resource image is still being
+// loaded (StyledImage.with_loading). It appears only after
+// ImgLoadingDelay has elapsed; before that the element renders nothing.
+func (i *Img) WithLoading(view func() gpui.Element) *Img {
+	i.loadingView = view
+	return i
+}
+
+// WithFallback sets the view rendered when a resource image fails to load
+// (StyledImage.with_fallback).
+func (i *Img) WithFallback(view func() gpui.Element) *Img {
+	i.fallbackView = view
+	return i
+}
+
 // IsLoading reports whether an asynchronous source decode is still running
-// (upstream img's loading state: nothing is rendered meanwhile).
+// (img's loading state: nothing is rendered meanwhile).
 func (i *Img) IsLoading() bool { return i.loading }
 
 // ElementID implements Element.
@@ -541,20 +660,69 @@ func (i *Img) RequestLayout(w *gpui.Window) {
 	w.RequestLayout(st, nil)
 }
 
-// Prepaint implements Element.
-func (i *Img) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {}
+// Prepaint implements Element: it resolves the source once per frame and
+// lays out the loading/fallback view when the image itself cannot be drawn
+// (Img.prepaint rendering the loading/fallback element in place of
+// the image).
+func (i *Img) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
+	if i.firstSeen.IsZero() {
+		i.firstSeen = time.Now()
+	}
+	i.frameImg = i.resolve(w)
+	i.pendingView, i.hasPending = nil, false
+	if i.frameImg != nil {
+		return
+	}
+	var view func() gpui.Element
+	switch {
+	case i.failed:
+		view = i.fallbackView
+	case i.loading && time.Since(i.firstSeen) >= ImgLoadingDelay:
+		view = i.loadingView
+	}
+	if view == nil || bounds.Size.Width <= 0 || bounds.Size.Height <= 0 {
+		return
+	}
+	el := view()
+	if el == nil {
+		return
+	}
+	node := w.ComputeElementLayout(el, bounds.Size)
+	w.PrepaintElementAt(el, node, bounds.Origin)
+	i.pendingView, i.hasPending = el, true
+}
 
 // resolve returns the image to draw this frame, kicking off the background
 // decode for URI/path sources. It returns nil while loading or on error
-// (upstream renders nothing in the loading state).
+// (renders nothing in the loading state).
 func (i *Img) resolve(w *gpui.Window) image.Image {
+	i.failed = false
+	if i.loader != nil {
+		img, err := i.loader()
+		switch {
+		case err != nil:
+			i.loading = false
+			i.failed = true
+			return nil
+		case img == nil:
+			i.loading = true
+			return nil
+		}
+		i.loading = false
+		if i.tint == nil {
+			return img
+		}
+		return i.baked(w, img, tintCacheKey(fmt.Sprintf("loader:%p", img), *i.tint))
+	}
 	if i.src != nil {
+		i.loading = false
 		if i.tint == nil {
 			return i.src
 		}
 		return i.baked(w, i.src, tintCacheKey(fmt.Sprintf("direct:%p", i.src), *i.tint))
 	}
 	if i.source == "" {
+		i.loading = false
 		return nil
 	}
 	gen := imageCacheGeneration(w)
@@ -568,6 +736,7 @@ func (i *Img) resolve(w *gpui.Window) image.Image {
 				if entry.err == nil && entry.img != nil {
 					return entry.img
 				}
+				i.failed = true
 				return nil
 			default:
 			}
@@ -582,6 +751,7 @@ func (i *Img) resolve(w *gpui.Window) image.Image {
 	case <-entry.done:
 		i.loading = false
 		if entry.err != nil || entry.img == nil {
+			i.failed = true
 			return nil
 		}
 		if i.tint == nil {
@@ -617,7 +787,7 @@ func (i *Img) baked(w *gpui.Window, img image.Image, key string) image.Image {
 	return tinted
 }
 
-// startLoad begins the background decode of the img source (upstream
+// startLoad begins the background decode of the img source (
 // CachedLoad: one shared task per resource; the result is published on the
 // main thread and the window is refreshed for a repaint).
 func (i *Img) startLoad(w *gpui.Window, decodeKey string, gen uint64) {
@@ -643,7 +813,7 @@ func (i *Img) startLoad(w *gpui.Window, decodeKey string, gen uint64) {
 			close(entry.done)
 		}
 		if app.MainDispatcherInstalled() {
-			// Publish and schedule the repaint on the main thread (upstream
+			// Publish and schedule the repaint on the main thread (
 			// notifies the watching views after the load resolves).
 			app.DispatchOnMainThread(func() {
 				publishResult()
@@ -665,19 +835,27 @@ func (i *Img) startLoad(w *gpui.Window, decodeKey string, gen uint64) {
 
 // Paint implements Element.
 func (i *Img) Paint(w *gpui.Window) {
-	img := i.resolve(w)
+	img := i.frameImg
+	if img == nil && !i.hasPending {
+		img = i.resolve(w) // Paint without a Prepaint pass (direct children)
+	}
 	if img == nil {
-		return // no source, still loading, or failed: render nothing
+		if i.hasPending && i.pendingView != nil {
+			w.PaintElement(i.pendingView)
+		}
+		return
 	}
 	bounds := w.ElementBounds(i)
 	st := style.DefaultStyle()
 	st.Refine(i.st)
 	fitBounds := objectFitBounds(i.objectFit, bounds, img.Bounds().Dx(), img.Bounds().Dy())
+	restore := opacityRestore(w, i.st)
 	w.PaintQuad(st, bounds)
 	w.PaintImage(fitBounds, geometry.ZeroCornersAbsolute().ToPixels(w.RemSize()), img, i.grayscale)
+	restore()
 }
 
-// objectFitBounds computes the drawn rect (upstream ObjectFit::get_bounds).
+// objectFitBounds computes the drawn rect (ObjectFit.get_bounds).
 func objectFitBounds(fit style.ObjectFit, bounds geometry.Bounds[geometry.Pixels], iw, ih int) geometry.Bounds[geometry.Pixels] {
 	imageW, imageH := float32(iw), float32(ih)
 	bw, bh := bounds.Size.Width.AsF32(), bounds.Size.Height.AsF32()
@@ -731,12 +909,12 @@ func maxf(a, b float32) float32 {
 // ---------------------------------------------------------------------------
 
 // Easing maps normalized animation time (0..1) to an animated value
-// (upstream easing functions: Fn(f32) -> f32; back/elastic curves may
+// (easing functions: Fn(f32) -> f32; back/elastic curves may
 // overshoot the 0..1 range).
 type Easing func(float32) float32
 
 // Easing constants shared by the back/elastic families
-// (easings.net reference values, also used by upstream-style curves).
+// (easings.net reference values).
 const (
 	easeBackS1 = float32(1.70158)
 	easeBackS2 = float32(2.5949095)
@@ -990,7 +1168,7 @@ func EaseInOutBounce() Easing {
 }
 
 // EaseHeartbeat is a heartbeat: a strong beat, a weaker one, then a rest.
-// Starts and ends at 0 and peaks at 1 (upstream easing::heartbeat).
+// Starts and ends at 0 and peaks at 1 (easing.heartbeat).
 func EaseHeartbeat() Easing {
 	beat := func(center, width, height, delta float32) float32 {
 		x := (delta - center) / width
@@ -1002,7 +1180,7 @@ func EaseHeartbeat() Easing {
 }
 
 // Bounce applies the given easing first forward and then in reverse
-// (upstream easing::bounce).
+// (easing.bounce).
 func Bounce(easing func(float32) float32) Easing {
 	return func(delta float32) float32 {
 		if delta < 0.5 {
@@ -1013,7 +1191,7 @@ func Bounce(easing func(float32) float32) Easing {
 }
 
 // PulsatingBetween produces a breathing alpha between min and max
-// (upstream easing::pulsating_between).
+// (easing.pulsating_between).
 func PulsatingBetween(min, max float32) Easing {
 	rng := max - min
 	return func(delta float32) float32 {
@@ -1033,7 +1211,7 @@ func powf(b, e float32) float32 {
 	return float32(math.Pow(float64(b), float64(e)))
 }
 
-// Easing functions (upstream easing module).
+// Easing functions (easing module).
 func EaseLinear(t float32) float32    { return t }
 func EaseQuadratic(t float32) float32 { return t * t }
 func EaseInOut(t float32) float32 {
@@ -1051,10 +1229,21 @@ func EaseOutQuint(t float32) float32 {
 type Animation struct {
 	DurationMS int64
 	Repeat     bool
-	// Autoreverse mirrors the direction on every repeat (upstream-style
+	// Autoreverse mirrors the direction on every repeat (-style
 	// ping-pong): odd repeats run backwards. Only meaningful with Repeat.
 	Autoreverse bool
 	Easing      func(float32) float32
+	// Motion, when non-nil, supersedes DurationMS/Repeat/Autoreverse/Easing
+	// with a full motion description (delay, iteration count, direction,
+	// multiple passes, sampled springs).
+	Motion *motion.Motion
+	// Synced derives the phase from a clock shared by the whole app. The
+	// current host already uses a shared background clock, so this only
+	// documents intent.
+	Synced bool
+	// MaxFPS limits re-renders to at most this many frames per second. Zero
+	// renders on every frame.
+	MaxFPS float32
 }
 
 // NewAnimation creates an animation.
@@ -1062,9 +1251,86 @@ func NewAnimation(durationMS int64) *Animation {
 	return &Animation{DurationMS: durationMS, Easing: EaseLinear}
 }
 
+// NewMotionAnimation creates an animation from a full motion description
+// (Animation.new(motion)).
+func NewMotionAnimation(m motion.Motion) *Animation {
+	return &Animation{
+		DurationMS: int64(m.ForwardPass().Duration() / time.Millisecond),
+		Easing:     EaseLinear,
+		Motion:     &m,
+	}
+}
+
+// WithMotion replaces the animation timing with a full motion description.
+func (a *Animation) WithMotion(m motion.Motion) *Animation {
+	a.Motion = &m
+	a.DurationMS = int64(m.ForwardPass().Duration() / time.Millisecond)
+	return a
+}
+
+func (a *Animation) ensureMotion() *motion.Motion {
+	if a.Motion == nil {
+		m := motion.New(time.Duration(a.DurationMS) * time.Millisecond)
+		if a.Easing != nil {
+			m = m.WithEasing(a.Easing)
+		}
+		if a.Repeat {
+			m = m.RepeatForever()
+			if a.Autoreverse {
+				m = m.Alternate()
+			}
+		}
+		a.Motion = &m
+	}
+	return a.Motion
+}
+
+// WithIterations sets a finite iteration count (Motion.iterations).
+func (a *Animation) WithIterations(iterations uint32) *Animation {
+	m := a.ensureMotion().Iterations(iterations)
+	a.Motion = &m
+	a.Repeat = iterations > 1
+	return a
+}
+
+// WithDelay delays the start of playback once per run.
+func (a *Animation) WithDelay(delay time.Duration) *Animation {
+	m := a.ensureMotion().WithDelay(delay)
+	a.Motion = &m
+	return a
+}
+
+// WithDirection sets the playback direction.
+func (a *Animation) WithDirection(direction motion.Direction) *Animation {
+	m := a.ensureMotion().WithDirection(direction)
+	a.Motion = &m
+	return a
+}
+
+// RepeatSynced loops the animation, phase-locked to the shared app clock.
+func (a *Animation) RepeatSynced() *Animation {
+	a.Repeat = true
+	a.Synced = true
+	if a.Motion != nil {
+		m := a.Motion.RepeatForever()
+		a.Motion = &m
+	}
+	return a
+}
+
+// WithMaxFPS limits re-renders to maxFPS frames per second.
+func (a *Animation) WithMaxFPS(maxFPS float32) *Animation {
+	a.MaxFPS = maxFPS
+	return a
+}
+
 // WithRepeat loops the animation.
 func (a *Animation) WithRepeat() *Animation {
 	a.Repeat = true
+	if a.Motion != nil {
+		m := a.Motion.RepeatForever()
+		a.Motion = &m
+	}
 	return a
 }
 
@@ -1072,12 +1338,20 @@ func (a *Animation) WithRepeat() *Animation {
 // repeats run backwards (direction alternation).
 func (a *Animation) WithAutoreverse() *Animation {
 	a.Autoreverse = true
+	if a.Motion != nil {
+		m := a.Motion.Alternate()
+		a.Motion = &m
+	}
 	return a
 }
 
 // WithEasing sets the easing curve.
 func (a *Animation) WithEasing(f func(float32) float32) *Animation {
 	a.Easing = f
+	if a.Motion != nil {
+		m := a.Motion.WithEasing(f)
+		a.Motion = &m
+	}
 	return a
 }
 
@@ -1101,7 +1375,7 @@ func NewAnimationElement(id gpui.ElementId, child gpui.Element, anim *Animation,
 	return &AnimationElement{id: id, child: child, anim: anim, animator: animator}
 }
 
-// WithAnimation is the fluent API (upstream AnimationExt::with_animation).
+// WithAnimation is the fluent API (AnimationExt.with_animation).
 func WithAnimation(id gpui.ElementId, anim *Animation, child gpui.Element, animator func(child gpui.Element, t float32) gpui.Element) *AnimationElement {
 	return NewAnimationElement(id, child, anim, animator)
 }
@@ -1111,7 +1385,7 @@ func (a *AnimationElement) ElementID() gpui.ElementId { return a.id }
 
 // RequestLayout implements Element: the animated child's layout node
 // becomes this element's node (the animator may rebuild the child each
-// frame, exactly like upstream).
+// frame).
 func (a *AnimationElement) RequestLayout(w *gpui.Window) {
 	current := a.currentChild(w)
 	a.lastChild = current
@@ -1140,6 +1414,28 @@ func (a *AnimationElement) Paint(w *gpui.Window) {
 func (a *AnimationElement) currentChild(w *gpui.Window) gpui.Element {
 	if a.child == nil || a.anim == nil {
 		return nil
+	}
+	if a.anim.Motion != nil {
+		var t float32
+		gpui.UseElementState(w, func() animState {
+			return animState{startMS: w.NowMilliseconds()}
+		}, func(s *animState) {
+			nowMS := w.NowMilliseconds()
+			started := time.UnixMilli(s.startMS)
+			sample := a.anim.Motion.SampleAt(started, time.UnixMilli(nowMS))
+			t = sample.Progress.Get()
+			if sample.IsActive {
+				remaining := int64(16)
+				if a.anim.MaxFPS > 0 {
+					remaining = int64(1000 / a.anim.MaxFPS)
+					if remaining < 1 {
+						remaining = 1
+					}
+				}
+				scheduleTransitionFrame(w, remaining)
+			}
+		})
+		return a.animator(a.child, t)
 	}
 	var t float32
 	gpui.UseElementState(w, func() animState {

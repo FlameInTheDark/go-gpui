@@ -8,7 +8,7 @@ import (
 )
 
 // TestUniformListOverdraw verifies Overdraw(n) renders n extra items beyond
-// the visible range on each side (upstream uniform_list with_overdraw) while
+// the visible range on each side (uniform_list with_overdraw) while
 // VisibleRange keeps reporting the strictly visible range.
 func TestUniformListOverdraw(t *testing.T) {
 	var list *UniformList
@@ -23,7 +23,7 @@ func TestUniformListOverdraw(t *testing.T) {
 		return NewDiv().Flex().FlexCol().Child(list)
 	})
 
-	// Visible window: first 0, last 0 + 100/20 + 2 = 7 (the port's built-in
+	// Visible window: first 0, last 0 + 100/20 + 2 = 7 (the built-in
 	// two-item bottom margin). VisibleRange must not include the overdraw.
 	first, last := list.VisibleRange()
 	if first != 0 || last != 7 {

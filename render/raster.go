@@ -8,7 +8,7 @@ import (
 )
 
 // Rasterizer paints a Scene into an RGBA8 framebuffer in pure Go. The
-// per-pixel math mirrors the upstream wgsl shaders.
+// per-pixel math mirrors the shader shaders.
 
 type Rasterizer struct {
 	width, height int
@@ -37,7 +37,7 @@ func (r *Rasterizer) Clear() {
 }
 
 // Image converts the framebuffer to an 8-bit RGBA image (straight alpha).
-// Values are written raw like the upstream non-sRGB targets.
+// Values are written raw like the non-sRGB targets.
 func (r *Rasterizer) Image() *RenderImage {
 	out := &RenderImage{Width: r.width, Height: r.height, Pixels: make([]uint8, r.width*r.height*4)}
 	r.ImageInto(out)
@@ -68,8 +68,8 @@ func (r *Rasterizer) ImageInto(out *RenderImage) {
 	}
 }
 
-// toByteLUT maps [0,1] quantized to 1/4096 steps onto 8-bit outputs
-// (Image() converts millions of pixels per frame on the software path).
+// toByteLUT maps [0, 1] quantized to 1/4096 steps onto 8-bit outputs
+// (Image converts millions of pixels per frame on the software path).
 var toByteLUT = func() [4097]uint8 {
 	var lut [4097]uint8
 	for i := range lut {
@@ -94,6 +94,8 @@ func (r *Rasterizer) PaintScene(scene *Scene) {
 		switch idx.kind {
 		case kindShadow:
 			r.paintShadow(scene.Shadows[idx.index])
+		case kindBackdrop:
+			r.paintBackdropFilter(scene.BackdropFilters[idx.index])
 		case kindQuad:
 			r.paintQuad(scene.Quads[idx.index])
 		case kindPath:
@@ -186,7 +188,7 @@ func minScaled(a, b geometry.ScaledPixels) geometry.ScaledPixels {
 }
 
 // ---------------------------------------------------------------------------
-// Quads (fs_quad port)
+// Quads (fs_quad implementation)
 // ---------------------------------------------------------------------------
 
 func hasRoundedCorners(c geometry.Corners[geometry.ScaledPixels]) bool {
@@ -331,7 +333,7 @@ func (r *Rasterizer) paintQuad(q Quad) {
 
 // paintQuadEdge runs the full per-pixel quad math for one pixel: the AA
 // edge ring of the fast path and every pixel of the general path. The
-// math is ported verbatim from the original paintQuad loop body.
+// math is implemented verbatim from the original paintQuad loop body.
 func (r *Rasterizer) paintQuadEdge(q Quad, prepared preparedBackground, x, y int, aaThreshold float32, unrounded bool) {
 	px := float32(x) + 0.5
 	py := float32(y) + 0.5
@@ -412,12 +414,18 @@ func (r *Rasterizer) paintQuadEdge(q Quad, prepared preparedBackground, x, y int
 	r.blendPixel(x, y, color)
 }
 
-// dashAlpha ports the wgsl dashed-border parameterization.
+// dashAlpha implements the shader dashed-border parameterization.
 func (r *Rasterizer) dashAlpha(q Quad, cx, cy, cornerRadius float32, unrounded bool,
 	ccx, ccy float32, isNearRounded bool, cornerToX, cornerToY, w, h, aaThreshold float32) float32 {
-	const dashLengthPerWidth = float32(2.0)
-	const dashGapPerWidth = float32(1.0)
-	const dashPeriodPerWidth = dashLengthPerWidth + dashGapPerWidth
+	dashLengthPerWidth := q.BorderDashedLength
+	if dashLengthPerWidth <= 0 {
+		dashLengthPerWidth = 2.0
+	}
+	dashGapPerWidth := q.BorderDashedGap
+	if dashGapPerWidth <= 0 {
+		dashGapPerWidth = 1.0
+	}
+	dashPeriodPerWidth := dashLengthPerWidth + dashGapPerWidth
 	dvNumerator := 1.0 / dashPeriodPerWidth
 
 	var t, maxT, dashVelocity float32
@@ -567,7 +575,106 @@ func dashAlphaFn(t, period, length, dashVelocity, aaThreshold float32) float32 {
 }
 
 // ---------------------------------------------------------------------------
-// Shadows (fs_shadow port)
+// Backdrop filters (CSS backdrop-filter)
+// ---------------------------------------------------------------------------
+
+// paintBackdropFilter blurs the content already painted behind the filter and
+// composites the result back inside the rounded bounds (
+// BackdropFilter + dx_blur_and_composite). The shader derives the Gaussian
+// standard deviation from radius/2 and samples up to 3 standard deviations out;
+// this CPU path uses the same kernel per pixel.
+func (r *Rasterizer) paintBackdropFilter(f BackdropFilter) {
+	radius := f.BlurRadius.AsF32()
+	if radius <= 0 {
+		return
+	}
+	x0, y0, x1, y1, ok := r.pixelBounds(f.Bounds, f.ContentMask)
+	if !ok {
+		return
+	}
+	sigma := radius * 0.5
+	pad := int(math.Ceil(float64(3 * sigma)))
+	sx0 := max(0, x0-pad)
+	sy0 := max(0, y0-pad)
+	sx1 := min(r.width-1, x1+pad)
+	sy1 := min(r.height-1, y1+pad)
+	w := sx1 - sx0 + 1
+	h := sy1 - sy0 + 1
+	if w <= 0 || h <= 0 {
+		return
+	}
+
+	src := make([]rgbaF, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := ((sy0+y)*r.width + (sx0 + x)) * 4
+			src[y*w+x] = rgbaF{R: r.pix[i], G: r.pix[i+1], B: r.pix[i+2], A: r.pix[i+3]}
+		}
+	}
+
+	// Separable Gaussian kernel.
+	offsets := make([]int, 0, 2*pad+1)
+	weights := make([]float32, 0, 2*pad+1)
+	var total float32
+	for o := -pad; o <= pad; o++ {
+		weight := float32(math.Exp(-0.5 * float64(o*o) / (float64(sigma) * float64(sigma))))
+		offsets = append(offsets, o)
+		weights = append(weights, weight)
+		total += weight
+	}
+	for i := range weights {
+		weights[i] /= total
+	}
+
+	tmp := make([]rgbaF, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var c rgbaF
+			for k, o := range offsets {
+				sx := min(max(x+o, 0), w-1)
+				s := src[y*w+sx]
+				c.R += s.R * weights[k]
+				c.G += s.G * weights[k]
+				c.B += s.B * weights[k]
+				c.A += s.A * weights[k]
+			}
+			tmp[y*w+x] = c
+		}
+	}
+	blurred := make([]rgbaF, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var c rgbaF
+			for k, o := range offsets {
+				sy := min(max(y+o, 0), h-1)
+				s := tmp[sy*w+x]
+				c.R += s.R * weights[k]
+				c.G += s.G * weights[k]
+				c.B += s.B * weights[k]
+				c.A += s.A * weights[k]
+			}
+			blurred[y*w+x] = c
+		}
+	}
+
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			c := blurred[(y-sy0)*w+(x-sx0)]
+			px := float32(x) + 0.5
+			py := float32(y) + 0.5
+			d := quadSDF(px, py, f.Bounds, f.CornerRadii)
+			coverage := saturate(0.5 - d)
+			if coverage <= 0 {
+				continue
+			}
+			c.A *= coverage
+			r.blendPixel(x, y, c)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Shadows (fs_shadow implementation)
 // ---------------------------------------------------------------------------
 
 func (r *Rasterizer) paintShadow(sh Shadow) {
@@ -612,7 +719,7 @@ func (r *Rasterizer) paintShadow(sh Shadow) {
 }
 
 // ---------------------------------------------------------------------------
-// Underlines (fs_underline port)
+// Underlines (fs_underline implementation)
 // ---------------------------------------------------------------------------
 
 func (r *Rasterizer) paintUnderline(u Underline) {
@@ -843,8 +950,13 @@ func (r *Rasterizer) paintPolySprite(sp PolychromeSprite) {
 			if u < 0 || u > 1 || v < 0 || v > 1 {
 				continue
 			}
-			tu, tv := tileUV(sp.Tile, u, v, w, h)
-			sr, sg, sb, sa := SamplePoly(data, w, h, tu, tv)
+			// u, v are tile-local (0..1 across the sprite's tile rect);
+			// SamplePolyTile maps them onto the page and clamps the
+			// bilinear window to the tile (no neighbor bleed).
+			sr, sg, sb, sa := SamplePolyTile(data, w, h,
+				int(sp.Tile.Bounds.Origin.X.AsI32()), int(sp.Tile.Bounds.Origin.Y.AsI32()),
+				int(sp.Tile.Bounds.Size.Width.AsI32()), int(sp.Tile.Bounds.Size.Height.AsI32()),
+				u, v)
 			var c rgbaF
 			if sp.Grayscale {
 				lum := 0.2126*sr + 0.7152*sg + 0.0722*sb

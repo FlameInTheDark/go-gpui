@@ -8,8 +8,8 @@
 // renders PNGs and verifies virtualization, selection, wheel scrolling and
 // overscroll clamping through the input pipeline:
 //
-//	go run ./examples/listdemo
-//	go run ./examples/listdemo --headless --out /tmp/frames
+//	go run./examples/listdemo
+//	go run./examples/listdemo --headless --out /tmp/frames
 package main
 
 import (

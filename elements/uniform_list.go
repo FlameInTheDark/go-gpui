@@ -8,7 +8,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/style"
 )
 
-// ScrollStrategy places the item scrolled to (upstream list.rs
+// ScrollStrategy places the item scrolled to (
 // ScrollStrategy).
 type ScrollStrategy uint8
 
@@ -28,7 +28,7 @@ const (
 )
 
 // deferredScroll is a pending scroll-to-item request, applied at the next
-// prepaint when the item height and viewport are known (upstream
+// prepaint when the item height and viewport are known (
 // DeferredScrollToItem).
 type deferredScroll struct {
 	itemIndex int
@@ -43,17 +43,17 @@ type uniformState struct {
 	scroll     float32
 	scrollMax  float32
 	// renderedFirst/renderedLast track the last prepainted visible item
-	// range (upstream ListState::rendered_item_range). The elastic overdraw
+	// range (ListState.rendered_item_range). The elastic overdraw
 	// extends the actually prepainted range beyond this window.
 	renderedFirst int
 	renderedLast  int
-	// pendingScroll is the deferred scroll request (upstream
+	// pendingScroll is the deferred scroll request (
 	// UniformListScrollState.deferred_scroll_to_item).
 	pendingScroll *deferredScroll
 }
 
 // UniformListDecoration computes a decoration element painted over the
-// list's items — sticky headers/footers and the like (upstream
+// list's items — sticky headers/footers and the like (
 // UniformListDecoration).
 type UniformListDecoration interface {
 	// Compute receives the visible item range, the scrolled bounds, the
@@ -62,7 +62,7 @@ type UniformListDecoration interface {
 	Compute(visibleRange [2]int, bounds geometry.Bounds[geometry.Pixels], scrollOffsetY geometry.Pixels, itemHeight geometry.Pixels, itemCount int, w *gpui.Window) gpui.Element
 }
 
-// UniformList is a fixed-height virtualized list (upstream uniform_list:
+// UniformList is a fixed-height virtualized list (uniform_list:
 // one measured item height applies to all rows).
 type UniformList struct {
 	st            *style.StyleRefinement
@@ -76,12 +76,29 @@ type UniformList struct {
 	// decorationEls are this frame's prepainted decoration elements.
 	decorationEls []gpui.Element
 	// overdraw is the number of extra items rendered beyond the visible
-	// range on each side (upstream uniform_list with_overdraw).
+	// range on each side (uniform_list with_overdraw).
 	overdraw int
 	// yFlipped renders the list vertically flipped: visual position ix
-	// shows logical item itemCount-1-ix (upstream y_flipped; used for
+	// shows logical item itemCount-1-ix (y_flipped; used for
 	// bottom-anchored lists where new items appear at the bottom).
 	yFlipped bool
+	// Measurement context captured by RequestLayout for Measure.
+	measureWin      *gpui.Window
+	measureItemSize geometry.Size[geometry.Pixels]
+	measureCount    int
+	// handle is an optional shared scroll handle (
+	// UniformListScrollHandle).
+	handle *UniformListScrollHandle
+}
+
+// TrackScroll attaches a shared scroll handle, letting callers outside the
+// element read the scroll position and request scrolls.
+func (u *UniformList) TrackScroll(handle *UniformListScrollHandle) *UniformList {
+	u.handle = handle
+	if handle != nil {
+		handle.yFlipped = u.yFlipped
+	}
+	return u
 }
 
 // NewUniformList creates a virtualized list of itemCount fixed-height rows.
@@ -115,6 +132,12 @@ func (u *UniformList) RequestLayout(w *gpui.Window) {
 	if u.state.pendingScroll == nil {
 		u.state.pendingScroll = pending
 	}
+	if u.handle != nil {
+		u.handle.yFlipped = u.yFlipped
+		if p := u.handle.takePending(); p != nil {
+			u.state.pendingScroll = p
+		}
+	}
 
 	st := style.DefaultStyle()
 	st.Refine(u.st)
@@ -122,43 +145,48 @@ func (u *UniformList) RequestLayout(w *gpui.Window) {
 
 	itemCount := u.itemCount
 	var itemSize geometry.Size[geometry.Pixels]
-	// Measure the sample item once (upstream measure_item).
+	// Measure the sample item once (measure_item).
 	if u.itemCount > 0 && u.renderItem != nil {
 		el := u.renderItem(u.itemToMeasure, w)
 		itemSize = w.MeasureElement(el)
 		u.state.itemHeight = itemSize.Height.AsF32()
 	}
 
-	w.RequestMeasuredLayout(st, func(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
-		// Upstream sizing: width from known/definite available (or the item
-		// width); height = desired, capped by definite available space.
-		desiredHeight := itemSize.Height.AsF32() * float32(itemCount)
-		width, wDef := known.Width.Resolve(0)
-		if !wDef {
-			if v, ok := available.IsDefiniteAxis(true); ok {
-				width, wDef = v, true
-			}
-		}
-		if !wDef {
-			width = itemSize.Width.AsF32()
-		}
-		height := desiredHeight
-		if v, ok := available.IsDefiniteAxis(false); ok && v < height {
-			height = v
-		}
-		return layout.SizeResult{Width: width, Height: height}
-	})
+	u.measureWin, u.measureItemSize, u.measureCount = w, itemSize, itemCount
+	w.RequestMeasuredLayoutWith(st, u)
 	u.flushState(w)
 }
 
-// ScrollTo scrolls an item to the top of the viewport (upstream
-// scroll_to_item with ScrollStrategy::Top).
+// Measure implements [layout.Measured].
+func (u *UniformList) Measure(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
+	// The implementation sizing: width from known/definite available (or the item
+	// width); height = desired, capped by definite available space.
+	itemSize := u.measureItemSize
+	desiredHeight := itemSize.Height.AsF32() * float32(u.measureCount)
+	width, wDef := known.Width.Resolve(0)
+	if !wDef {
+		if v, ok := available.IsDefiniteAxis(true); ok {
+			width, wDef = v, true
+		}
+	}
+	if !wDef {
+		width = itemSize.Width.AsF32()
+	}
+	height := desiredHeight
+	if v, ok := available.IsDefiniteAxis(false); ok && v < height {
+		height = v
+	}
+	return layout.SizeResult{Width: width, Height: height}
+}
+
+// ScrollTo scrolls an item to the top of the viewport (
+// scroll_to_item with ScrollStrategy.Top).
 func (u *UniformList) ScrollTo(ix int) {
 	u.ScrollToStrategy(ix, ScrollTop)
 }
 
 // ScrollToStrategy scrolls an item into view with the given placement
-// strategy (upstream scroll_to_item(ix, strategy)). The request is
+// strategy (scroll_to_item(ix, strategy)). The request is
 // deferred to the next prepaint, where the item height and viewport size
 // are known.
 func (u *UniformList) ScrollToStrategy(ix int, strategy ScrollStrategy) {
@@ -166,13 +194,13 @@ func (u *UniformList) ScrollToStrategy(ix int, strategy ScrollStrategy) {
 }
 
 // ScrollToStrict scrolls an item into view even when it is already
-// visible (upstream scroll_to_item_strict).
+// visible (scroll_to_item_strict).
 func (u *UniformList) ScrollToStrict(ix int, strategy ScrollStrategy) {
 	u.state.pendingScroll = &deferredScroll{itemIndex: ix, strategy: strategy, strict: true}
 }
 
 // ScrollToWithOffset scrolls an item into view treating the first `offset`
-// items as reserved space (upstream scroll_to_item_with_offset: shrinking
+// items as reserved space (scroll_to_item_with_offset: shrinking
 // the effective viewport from the top for Top/Center, from the bottom for
 // Bottom).
 func (u *UniformList) ScrollToWithOffset(ix int, strategy ScrollStrategy, offset int) {
@@ -181,7 +209,7 @@ func (u *UniformList) ScrollToWithOffset(ix int, strategy ScrollStrategy, offset
 
 // Overdraw sets the number of extra items rendered beyond the visible range
 // on each side during scrolling, so fast scrolls still have content ready to
-// paint (upstream uniform_list with_overdraw). VisibleRange keeps reporting
+// paint (uniform_list with_overdraw). VisibleRange keeps reporting
 // the strictly visible range; the extra items are prepainted (and painted,
 // masked by the viewport) around it.
 func (u *UniformList) Overdraw(n int) *UniformList {
@@ -194,15 +222,18 @@ func (u *UniformList) Overdraw(n int) *UniformList {
 
 // YFlipped renders the list vertically flipped: the item at visual position
 // ix is logical item itemCount-1-ix, and scroll-to indices are mapped
-// through the same flip (upstream uniform_list.y_flipped; bottom-anchored
+// through the same flip (uniform_list.y_flipped; bottom-anchored
 // lists where new items appear at the bottom edge).
 func (u *UniformList) YFlipped(flipped bool) *UniformList {
 	u.yFlipped = flipped
+	if u.handle != nil {
+		u.handle.yFlipped = flipped
+	}
 	return u
 }
 
-// AddDecoration appends a decoration painted above the items (upstream
-// UniformList::decorations). Decorations receive the visible range and the
+// AddDecoration appends a decoration painted above the items (
+// UniformList.decorations). Decorations receive the visible range and the
 // scrolled bounds; sticky headers use them to float over the items.
 func (u *UniformList) AddDecoration(d UniformListDecoration) *UniformList {
 	u.decorations = append(u.decorations, d)
@@ -210,7 +241,7 @@ func (u *UniformList) AddDecoration(d UniformListDecoration) *UniformList {
 }
 
 // VisibleRange returns the rendered item range [first, last) of the most
-// recent frame (upstream rendered_item_range).
+// recent frame (rendered_item_range).
 func (u *UniformList) VisibleRange() (int, int) {
 	if u.state.itemHeight == 0 {
 		return 0, 0
@@ -219,7 +250,7 @@ func (u *UniformList) VisibleRange() (int, int) {
 }
 
 // applyDeferredScroll applies the pending scroll request now that the
-// viewport and item height are known (upstream uniform_list prepaint's
+// viewport and item height are known (uniform_list prepaint's
 // deferred_scroll_to_item handling).
 func (u *UniformList) applyDeferredScroll(bounds geometry.Bounds[geometry.Pixels]) {
 	req := u.state.pendingScroll
@@ -291,7 +322,7 @@ func (u *UniformList) applyDeferredScroll(bounds geometry.Bounds[geometry.Pixels
 // Prepaint implements Element.
 func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
 	// Preserve a scroll request made through this element instance since
-	// the last frame (upstream defers through the scroll handle, which
+	// the last frame (defers through the scroll handle, which
 	// lives outside the element state): the load below would otherwise
 	// clobber it with the persisted state.
 	pending := u.state.pendingScroll
@@ -303,10 +334,26 @@ func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.P
 	if u.state.pendingScroll == nil {
 		u.state.pendingScroll = pending
 	}
+	if u.handle != nil {
+		u.handle.yFlipped = u.yFlipped
+		if p := u.handle.takePending(); p != nil {
+			u.state.pendingScroll = p
+		}
+	}
 
 	u.hitbox = w.InsertHitbox(bounds, gpui.HitboxNormal)
 
 	h := u.state.itemHeight
+	// The element state loaded by prepaint is keyed by the element's
+	// prepaint path, which can differ from the path RequestLayout stored
+	// under (mountRoot components push their root id during layout). When
+	// the measured sample is missing, measure it here so the first frame
+	// still renders its rows instead of an empty viewport.
+	if h <= 0 && u.itemCount > 0 && u.renderItem != nil {
+		el := u.renderItem(u.itemToMeasure, w)
+		u.state.itemHeight = w.MeasureElement(el).Height.AsF32()
+		h = u.state.itemHeight
+	}
 	// The item height comes from the measured sample; the node's height is
 	// the (possibly capped) desired height, so derive the item height from
 	// the count only when it was never measured.
@@ -341,7 +388,7 @@ func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.P
 	u.state.renderedFirst = first
 	u.state.renderedLast = last
 
-	// Elastic overdraw (upstream uniform_list with_overdraw): render n
+	// Elastic overdraw (uniform_list with_overdraw): render n
 	// extra items beyond the visible window on each side. The extra items
 	// are masked by the content mask and keep fast scroll frames smooth.
 	rf, rl := first, last
@@ -362,7 +409,7 @@ func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.P
 			continue
 		}
 		// Under y_flipped, visual position i shows logical item
-		// itemCount-1-i (upstream renders the flipped range reversed).
+		// itemCount-1-i (renders the flipped range reversed).
 		logical := i
 		if u.yFlipped {
 			logical = u.itemCount - 1 - i
@@ -379,7 +426,7 @@ func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.P
 		u.items = append(u.items, el)
 	}
 
-	// Decorations prepaint over the scrolled bounds (upstream: decorations
+	// Decorations prepaint over the scrolled bounds (decorations
 	// are laid out as roots at the padded bounds + scroll offset).
 	u.decorationEls = nil
 	if len(u.decorations) > 0 {
@@ -396,6 +443,9 @@ func (u *UniformList) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.P
 		}
 	}
 	u.flushState(w)
+	if u.handle != nil {
+		u.handle.publish(u.state, u.itemCount, bounds.Size.Height.AsF32())
+	}
 }
 
 // flushState stores the (possibly updated) state for next frame.
@@ -422,7 +472,7 @@ func (u *UniformList) Paint(w *gpui.Window) {
 			w.PaintElement(el)
 		}
 		// Decorations paint above the items, still clipped to the list
-		// bounds (upstream paints frame_state.decorations after items).
+		// bounds (paints frame_state.decorations after items).
 		for _, el := range u.decorationEls {
 			w.PaintElement(el)
 		}
@@ -431,7 +481,7 @@ func (u *UniformList) Paint(w *gpui.Window) {
 	u.decorationEls = nil
 	if u.hitbox.ID != 0 {
 		// The listener runs between frames; capture the element path so
-		// the scroll offset persists in element state (upstream holds
+		// the scroll offset persists in element state (holds
 		// an Rc into the state instead).
 		gid := w.CurrentElementID()
 		hitbox := u.hitbox

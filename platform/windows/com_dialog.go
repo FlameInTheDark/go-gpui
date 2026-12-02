@@ -1,10 +1,10 @@
 //go:build windows
 
-// File dialogs via the shell COM IFileDialog API (upstream
-// Platform::prompt_for_paths / prompt_for_new_path): raw vtable COM in the
+// File dialogs via the shell COM IFileDialog API (
+// Platform.prompt_for_paths / prompt_for_new_path): raw vtable COM in the
 // d3d11_com.go style, no cgo. Everything is best effort - any failure
 // (missing ole32.dll, COM not available, dialog cancelled) returns
-// (nil, false) rather than an error, matching how the port handles
+// (nil, false) rather than an error, matching how this implementation handles
 // unavailable platform facilities.
 package windows
 
@@ -33,7 +33,7 @@ const (
 	// CoCreateInstance context.
 	CLSCTX_INPROC_SERVER = 0x1
 
-	// IFileOpenDialog::GetOptions/SetOptions flags (shobjidl).
+	// IFileOpenDialog.GetOptions/SetOptions flags (shobjidl).
 	FOS_OVERWRITEPROMPT  = 0x0002
 	FOS_NOCHANGEDIR      = 0x0008
 	FOS_FORCEFILESYSTEM  = 0x0040
@@ -41,7 +41,7 @@ const (
 	FOS_ALLOWMULTISELECT = 0x0200
 	FOS_FILEMUSTEXIST    = 0x1000
 
-	// IShellItem::GetDisplayName format.
+	// IShellItem.GetDisplayName format.
 	SIGDN_FILESYSPATH = 0x80058000
 )
 
@@ -64,7 +64,7 @@ var (
 		Data4: [8]byte{0xAE, 0xA4, 0xAF, 0x64, 0xB8, 0x3D, 0x78, 0xAB},
 	}
 	// IID_IShellItemArray (shobjidl_core.idl; the riid argument of
-	// IFileOpenDialog::GetResults).
+	// IFileOpenDialog.GetResults).
 	iidShellItemArray = guid{
 		Data1: 0xB63EA76D, Data2: 0x1F85, Data3: 0x456F,
 		Data4: [8]byte{0xA1, 0x9C, 0x48, 0x15, 0x9E, 0xFA, 0x85, 0x8B},
@@ -74,9 +74,9 @@ var (
 // ---------------------------------------------------------------------------
 // Typed vtable calls. Every slot constant is defined (and verified against
 // the audited shobjidl_core.idl declaration-order tables) in shell_slots.go:
-// IUnknown 0-2, IModalWindow::Show 3, IFileDialog with SetTitle 17,
+// IUnknown 0-2, IModalWindow.Show 3, IFileDialog with SetTitle 17,
 // SetOkButtonLabel 18, SetFileNameLabel 19 and GetResult 20; IFileOpenDialog
-// adds GetResults 27 and GetSelectedItems 28. IShellItem::GetDisplayName 5.
+// adds GetResults 27 and GetSelectedItems 28. IShellItem.GetDisplayName 5.
 // IShellItemArray: GetCount 7, GetItemAt 8.
 // ---------------------------------------------------------------------------
 
@@ -151,8 +151,8 @@ func coCreateInstance(clsid *guid, riid *guid, out *uintptr) error {
 // ---------------------------------------------------------------------------
 
 // PromptForPaths shows a native open dialog and returns the selected file
-// system paths (upstream prompt_for_paths). ok=false means the dialog was
-// cancelled or the shell COM stack is unavailable - the port has no error
+// system paths (prompt_for_paths). ok=false means the dialog was
+// cancelled or the shell COM stack is unavailable - this implementation has no error
 // channel here (best effort, like the other optional facilities).
 //
 // The dialog must run on the UI thread: callers already on it (the common
@@ -176,7 +176,7 @@ func (p *Platform) PromptForPaths(options platform.FileDialogOptions) ([]string,
 }
 
 // PromptForPath shows a native save dialog and returns the selected path
-// (upstream prompt_for_new_path). Same threading contract as
+// (prompt_for_new_path). Same threading contract as
 // PromptForPaths.
 func (p *Platform) PromptForPath(options platform.FileDialogOptions) (string, bool) {
 	if p.onUIThread() {
@@ -228,8 +228,8 @@ func (p *Platform) runOpenFileDialog(options platform.FileDialogOptions) ([]stri
 
 	// Directories mode: folder picker (forces filesystem paths); otherwise
 	// files, requiring existing entries unless the caller allows new ones
-	// by combining Files+Directories (mixed selection, mirroring upstream's
-	// files/directories flags).
+	// by combining Files+Directories (mixed selection, both flags set).
+
 	dialogSetOptions(dlg, openFileDialogFlags(options))
 	if options.Prompt != "" {
 		dialogSetTitle(dlg, utf16Ptr(options.Prompt))
@@ -237,7 +237,7 @@ func (p *Platform) runOpenFileDialog(options platform.FileDialogOptions) ([]stri
 	hr := dialogShow(dlg, p.dialogOwnerHWND())
 	if hr < 0 {
 		// 0x800704C7 (ERROR_CANCELLED) means the user cancelled; every
-		// other failure is equally non-fatal for the port: nil, false.
+		// other failure is equally non-fatal for this implementation: nil, false.
 		return nil, false
 	}
 
@@ -280,7 +280,7 @@ func (p *Platform) runOpenFileDialog(options platform.FileDialogOptions) ([]stri
 	return []string{path}, true
 }
 
-// openFileDialogFlags computes FOS_* from the options (upstream passes
+// openFileDialogFlags computes FOS_* from the options (passes
 // files/directories/multiple booleans into the dialog the same way).
 func openFileDialogFlags(options platform.FileDialogOptions) uint32 {
 	flags := uint32(FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM)
@@ -295,7 +295,7 @@ func openFileDialogFlags(options platform.FileDialogOptions) uint32 {
 	return flags
 }
 
-// runSaveFileDialog drives IFileSaveDialog (upstream prompt_for_new_path).
+// runSaveFileDialog drives IFileSaveDialog (prompt_for_new_path).
 func (p *Platform) runSaveFileDialog(options platform.FileDialogOptions) (string, bool) {
 	procCoInitializeEx.Call(0, COINIT_APARTMENTTHREADED)
 	var dlg uintptr

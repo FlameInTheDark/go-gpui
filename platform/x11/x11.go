@@ -70,7 +70,7 @@ type Connection struct {
 }
 
 // allocID mints a resource id from the server-provided base and mask
-// (upstream xcb_generate_id).
+// (xcb_generate_id).
 func (c *Connection) allocID() uint32 {
 	c.idCounter++
 	if c.ridMask == 0 {
@@ -303,8 +303,8 @@ func loadXAuth(dispNum int) (name string, data []byte, err error) {
 func (c *Connection) Close() error { return c.conn.Close() }
 
 // request writes a fully-formed request. The 2-byte length field at
-// [2:4] must already contain the request length in 4-byte units; build
-// requests with newRequest().finalize() so this holds. Requests sent
+// [2: 4] must already contain the request length in 4-byte units; build
+// requests with newRequest.finalize so this holds. Requests sent
 // without expecting a reply still consume a sequence number on the wire,
 // tracked via bumpSeq.
 func (c *Connection) writeRequest(data []byte) error {
@@ -741,12 +741,12 @@ func (p *Platform) processEvents() {
 		}
 		code := ev.code & 0x7f
 		switch code {
-		case 12: // Expose: window [4:8]
+		case 12: // Expose: window [4: 8]
 			wid := binary.BigEndian.Uint32(ev.data[4:8])
 			if w := p.windowByXID(wid); w != nil {
 				w.dirty = true
 			}
-		case 22: // ConfigureNotify: window [8:12], size [20:24]
+		case 22: // ConfigureNotify: window [8: 12], size [20: 24]
 			wid := binary.BigEndian.Uint32(ev.data[8:12])
 			width := int(binary.BigEndian.Uint16(ev.data[20:22]))
 			height := int(binary.BigEndian.Uint16(ev.data[22:24]))
@@ -757,7 +757,7 @@ func (p *Platform) processEvents() {
 					w.callbacks.OnResize(newSize, w.scale)
 				}
 			}
-		case 33: // ClientMessage: window [4:8], type [8:12], data [12:32]
+		case 33: // ClientMessage: window [4: 8], type [8: 12], data [12: 32]
 			wid := binary.BigEndian.Uint32(ev.data[4:8])
 			msgType := binary.BigEndian.Uint32(ev.data[8:12])
 			if msgType == p.conn.atoms["WM_PROTOCOLS"] {
@@ -769,7 +769,7 @@ func (p *Platform) processEvents() {
 				}
 			}
 		case 4, 5: // ButtonPress/Release: detail [1], event window
-			// [12:16], event-x/y [24:28] (window-relative), state [28:30]
+			// [12: 16], event-x/y [24: 28] (window-relative), state [28: 30]
 			wid := binary.BigEndian.Uint32(ev.data[12:16])
 			detail := ev.data[1]
 			x := int(int16(binary.BigEndian.Uint16(ev.data[24:26])))
@@ -777,15 +777,15 @@ func (p *Platform) processEvents() {
 			if w := p.windowByXID(wid); w != nil {
 				w.dispatchButton(code == 4, detail, x, y, ev.data[28])
 			}
-		case 6: // MotionNotify: event window [12:16], event-x/y [24:28]
+		case 6: // MotionNotify: event window [12: 16], event-x/y [24: 28]
 			wid := binary.BigEndian.Uint32(ev.data[12:16])
 			x := int(int16(binary.BigEndian.Uint16(ev.data[24:26])))
 			y := int(int16(binary.BigEndian.Uint16(ev.data[26:28])))
 			if w := p.windowByXID(wid); w != nil {
 				w.dispatchMotion(x, y, ev.data[28])
 			}
-		case 2, 3: // KeyPress/KeyRelease: keycode [1], event window [12:16],
-			// state [28:30]
+		case 2, 3: // KeyPress/KeyRelease: keycode [1], event window [12: 16],
+			// state [28: 30]
 			wid := binary.BigEndian.Uint32(ev.data[12:16])
 			detail := ev.data[1]
 			state := ev.data[28]
@@ -850,6 +850,10 @@ func (p *Platform) DispatchOnMainThread(f func()) {
 // Now returns the wall clock.
 func (p *Platform) Now() time.Time { return time.Now() }
 
+// RunsEventLoop reports that the X11 Run loop delivers dispatched callbacks
+// asynchronously (platform.EventLoopBackend).
+func (p *Platform) RunsEventLoop() bool { return true }
+
 // TextSystem builds the system text system.
 func (p *Platform) TextSystem() platform.TextSystem {
 	if p.textSys == nil {
@@ -894,21 +898,21 @@ func (p *Platform) OpenWindow(options platform.WindowOptions, callbacks platform
 
 // ---------------------------------------------------------------------------
 // Facilities not wired on X11 yet (stubs keep the Platform interface
-// uniform; upstream gpui uses the XDG desktop portal for these).
+// uniform; the XDG desktop portal provides these).
 // ---------------------------------------------------------------------------
 
-// PromptForPaths is not implemented on X11: always fails (upstream
+// PromptForPaths is not implemented on X11: always fails (
 // prompt_for_paths goes through the XDG portal).
 func (p *Platform) PromptForPaths(options platform.FileDialogOptions) ([]string, bool) {
 	return nil, false
 }
 
-// PromptForPath is not implemented on X11 (upstream prompt_for_new_path).
+// PromptForPath is not implemented on X11 (prompt_for_new_path).
 func (p *Platform) PromptForPath(options platform.FileDialogOptions) (string, bool) {
 	return "", false
 }
 
-// OpenURL is not implemented on X11 (upstream open_url via xdg-open).
+// OpenURL is not implemented on X11 (open_url via xdg-open).
 func (p *Platform) OpenURL(url string) error { return nil }
 
 // SendNotification is not implemented on X11.

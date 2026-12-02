@@ -374,7 +374,7 @@ func (f *Font) HasGlyph(r rune) bool {
 	if r < 0 {
 		return false
 	}
-	// U+FFFD or .notdef fallbacks: treat glyph 0 as missing except for the
+	// U+FFFD or.notdef fallbacks: treat glyph 0 as missing except for the
 	// replacement char itself.
 	gid := f.GlyphID(r)
 	if gid == 0 {

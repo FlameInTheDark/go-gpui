@@ -18,13 +18,94 @@ import (
 )
 
 // Svg renders a vector graphic (a pure-Go mini SVG parser replaces
-// usvg/resvg: paths, basic shapes, fills, strokes, groups with
+// the SVG parser/the SVG renderer: paths, basic shapes, fills, strokes, groups with
 // transforms, <use>/<defs> references, linear gradients and viewBox).
 type Svg struct {
 	st      *style.StyleRefinement
 	path    string
 	data    []byte
 	recolor *gc.Hsla
+	// transform is applied to the rendered geometry about the element center
+	// (Transformation).
+	transform    Transformation
+	hasTransform bool
+}
+
+// Transformation scales, translates and rotates an SVG about its center
+// (Transformation).
+type Transformation struct {
+	Scale     geometry.Size[float32]
+	Translate geometry.Point[geometry.Pixels]
+	Rotate    geometry.Radians
+}
+
+// DefaultTransformation returns the identity transformation.
+func DefaultTransformation() Transformation {
+	return Transformation{Scale: geometry.Size[float32]{Width: 1, Height: 1}}
+}
+
+// SvgScale returns a transformation with the given per-axis scale.
+func SvgScale(scale geometry.Size[float32]) Transformation {
+	t := DefaultTransformation()
+	t.Scale = scale
+	return t
+}
+
+// SvgTranslate returns a transformation with the given translation.
+func SvgTranslate(translate geometry.Point[geometry.Pixels]) Transformation {
+	t := DefaultTransformation()
+	t.Translate = translate
+	return t
+}
+
+// SvgRotate returns a transformation with the given rotation.
+func SvgRotate(rotate geometry.Radians) Transformation {
+	t := DefaultTransformation()
+	t.Rotate = rotate
+	return t
+}
+
+// WithScaling updates the scale.
+func (t Transformation) WithScaling(scale geometry.Size[float32]) Transformation {
+	t.Scale = scale
+	return t
+}
+
+// WithTranslation updates the translation.
+func (t Transformation) WithTranslation(translate geometry.Point[geometry.Pixels]) Transformation {
+	t.Translate = translate
+	return t
+}
+
+// WithRotation updates the rotation.
+func (t Transformation) WithRotation(rotate geometry.Radians) Transformation {
+	t.Rotate = rotate
+	return t
+}
+
+// IsIdentity reports whether the transformation does nothing.
+func (t Transformation) IsIdentity() bool {
+	return t.Scale.Width == 1 && t.Scale.Height == 1 &&
+		t.Translate.X.AsF32() == 0 && t.Translate.Y.AsF32() == 0 && t.Rotate == 0
+}
+
+// matrix builds the device-pixel matrix composing about the given center.
+func (t Transformation) matrix(center geometry.Point[geometry.ScaledPixels], scaleFactor float32) geometry.TransformationMatrix {
+	if scaleFactor <= 0 {
+		scaleFactor = 1
+	}
+	scale := geometry.ScaleMatrix(geometry.Size[float32]{Width: t.Scale.Width, Height: t.Scale.Height})
+	if t.Scale.Width == 0 && t.Scale.Height == 0 {
+		scale = geometry.IdentityMatrix()
+	}
+	m := geometry.Translate(geometry.Point[geometry.ScaledPixels]{
+		X: center.X.Add(geometry.ScaledPx(t.Translate.X.AsF32() * scaleFactor)),
+		Y: center.Y.Add(geometry.ScaledPx(t.Translate.Y.AsF32() * scaleFactor)),
+	})
+	m = m.Compose(geometry.Rotate(t.Rotate))
+	m = m.Compose(scale)
+	m = m.Compose(geometry.Translate(geometry.Point[geometry.ScaledPixels]{X: center.X.Neg(), Y: center.Y.Neg()}))
+	return m
 }
 
 // NewSvg creates an SVG element from an asset path.
@@ -41,13 +122,36 @@ func NewSvgFromData(data []byte) *Svg {
 func (s *Svg) StyleRef() *style.StyleRefinement { return s.st }
 
 // Recolor forces every solid fill and stroke to the given color instead of
-// the file's own palette (upstream svg recolor: the SVG is rendered as a
+// the file's own palette (svg recolor: the SVG is rendered as a
 // monochrome mask tinted with the color). Shapes with fill="none" stay
 // invisible; shapes that stroked keep their stroke geometry, now in the
 // recolor color.
 func (s *Svg) Recolor(color gc.Hsla) *Svg {
 	s.recolor = &color
 	return s
+}
+
+// Transformation applies a scale/translate/rotate transform about the
+// element center while painting (Svg.transform).
+func (s *Svg) Transformation(t Transformation) *Svg {
+	s.transform = t
+	s.hasTransform = !t.IsIdentity()
+	return s
+}
+
+// WithScaling applies only a scale transformation.
+func (s *Svg) WithScaling(scale geometry.Size[float32]) *Svg {
+	return s.Transformation(s.transform.WithScaling(scale))
+}
+
+// WithTranslation applies only a translation transformation.
+func (s *Svg) WithTranslation(t geometry.Point[geometry.Pixels]) *Svg {
+	return s.Transformation(s.transform.WithTranslation(t))
+}
+
+// WithRotation applies only a rotation transformation.
+func (s *Svg) WithRotation(r geometry.Radians) *Svg {
+	return s.Transformation(s.transform.WithRotation(r))
 }
 
 // ElementID implements Element.
@@ -81,42 +185,50 @@ func (s *Svg) Paint(w *gpui.Window) {
 		return
 	}
 
-	for _, pb := range parseSVGOptions(string(src), bounds, color, svgParseOptions{recolor: s.recolor}) {
-		if pb.stroke != nil && pb.width > 0 {
-			// Dashed strokes split the flattened path by the dash
-			// pattern before outlining (upstream resvg dashing).
-			if len(pb.dash) > 0 {
-				for _, segs := range dashSegments(flattenSegments(pb.segments), pb.dash, pb.dashOffset) {
-					b := render.NewPathBuilder()
-					for _, seg := range segs {
-						seg.apply(b)
-					}
-					w.PaintPath(b.Stroke(pb.width), bounds, *pb.stroke)
-				}
-			} else {
-				b := render.NewPathBuilder()
-				for _, seg := range pb.segments {
-					seg.apply(b)
-				}
-				w.PaintPath(b.Stroke(pb.width), bounds, *pb.stroke)
-			}
+	// Building the geometry (parse, flatten, stroke outline, scale) is the
+	// expensive part of painting an SVG and its result only depends on the
+	// source, target box, scale and colors, so cache it across frames.
+	key := svgPathKeyFor(src, bounds, w.ScaleFactor(), color, s.recolor)
+	entry := svgPathCacheGet(key)
+	if entry == nil {
+		paints := parseSVGOptions(string(src), bounds, color, svgParseOptions{recolor: s.recolor})
+		entry = &svgPathEntry{paints: make([]svgCachedPaint, 0, len(paints))}
+		for _, pb := range paints {
+			entry.paints = append(entry.paints, buildSVGCachedPaint(pb, w.ScaleFactor()))
 		}
-		if pb.gradient != nil || pb.gradIsRadial || len(pb.gradientStops) > 0 {
-			// Gradient fill (upstream resvg gradient paints): two-stop
+		svgPathCachePut(key, entry)
+	}
+
+	var matrix geometry.TransformationMatrix
+	if s.hasTransform {
+		sb := geometry.ScaleBounds(bounds, w.ScaleFactor())
+		center := geometry.Point[geometry.ScaledPixels]{
+			X: sb.Origin.X.Add(sb.Size.Width.DivScalar(2)),
+			Y: sb.Origin.Y.Add(sb.Size.Height.DivScalar(2)),
+		}
+		matrix = s.transform.matrix(center, w.ScaleFactor())
+	}
+
+	restore := opacityRestore(w, s.st)
+	for i := range entry.paints {
+		cp := &entry.paints[i]
+		if cp.pb.gradient != nil || cp.pb.gradIsRadial || len(cp.pb.gradientStops) > 0 {
+			// Gradient fill (the SVG renderer gradient paints): two-stop
 			// linear rect fills map onto a gradient quad; radial and
 			// multi-stop gradients are baked per pixel from the path
 			// coverage (cached like a decoded image).
-			s.paintGradient(w, pb, bounds)
+			s.paintGradient(w, cp.pb, bounds)
 			continue
 		}
-		if pb.fill != nil {
-			b := render.NewPathBuilder()
-			for _, seg := range pb.segments {
-				seg.apply(b)
+		for _, op := range cp.ops {
+			if s.hasTransform {
+				w.PaintScaledPathTransformed(op.path, bounds, op.color, matrix)
+			} else {
+				w.PaintScaledPath(op.path, bounds, op.color)
 			}
-			w.PaintPath(b, bounds, *pb.fill)
 		}
 	}
+	restore()
 }
 
 // paintGradient renders one gradient fill: a plain (axis-aligned) rectangle
@@ -214,7 +326,7 @@ func (s *Svg) bakeGradientFill(w *gpui.Window, pb svgPaint) image.Image {
 		}
 	}
 
-	// Build the path in raster-local coordinates (upstream rasterizes into
+	// Build the path in raster-local coordinates (rasterizes into
 	// a framebuffer covering the path bounds).
 	b := render.NewPathBuilder()
 	dx, dy := minX, minY
@@ -263,7 +375,7 @@ func (s *Svg) bakeGradientFill(w *gpui.Window, pb svgPaint) image.Image {
 				t := float32(1)
 				if dist > 0 && r > 0 {
 					// Distance from the focus to the circle along
-					// u = (dx,dy)/dist: solve |F + s*u - C| = r for s.
+					// u = (dx, dy)/dist: solve |F + s*u - C| = r for s.
 					ux, uy := dx/dist, dy/dist
 					gx, gy := fx-cx, fy-cy
 					bq := gx*ux + gy*uy
@@ -415,7 +527,7 @@ type svgGradientDef struct {
 
 // svgParseOptions carries parse-time overrides.
 type svgParseOptions struct {
-	// recolor forces every solid fill and stroke to this color (upstream
+	// recolor forces every solid fill and stroke to this color (
 	// svg recolor: monochrome mask tinted with the color).
 	recolor *gc.Hsla
 }
@@ -824,7 +936,7 @@ func (p *svgParser) walk(nodes []*svgNode, m svgMatrix, inh svgInherited, depth 
 }
 
 // emitUse instantiates the element referenced by href="#id" (or
-// xlink:href), translating by the use's x/y (upstream usvg <use>).
+// xlink: href), translating by the use's x/y (the SVG parser <use>).
 func (p *svgParser) emitUse(n *svgNode, m svgMatrix, inh svgInherited, depth int) {
 	if depth > 8 {
 		return // reference cycle guard
@@ -892,25 +1004,32 @@ func (p *svgParser) emitShape(n *svgNode, m svgMatrix, inh svgInherited) {
 		strokeStr, hasStroke = *inh.stroke, true
 	}
 	if hasStroke && strokeStr != "" && strokeStr != "none" {
+		// currentColor (lucide's default) and unparseable keywords resolve to
+		// the element's text color, exactly like the fill fallback above.
+		// Without this, stroke="currentColor" parsed as nothing and the shape
+		// was left with no stroke at all, so recolor had nothing to tint and
+		// every icon rendered blank.
 		if c, ok := parseSVGColor(strokeStr); ok {
 			paint.stroke = &c
-			paint.width = 1
-			if sw := n.attrStrokeWidth(inh); sw != nil {
-				paint.width = *sw
+		} else {
+			paint.stroke = &p.defaultColor
+		}
+		paint.width = 1
+		if sw := n.attrStrokeWidth(inh); sw != nil {
+			paint.width = *sw
+		}
+		// stroke-dasharray (the SVG renderer dashes): a list of
+		// on/off lengths; odd counts repeat once (SVG spec).
+		if v, ok := n.attr("stroke-dasharray"); ok && v != "" && v != "none" {
+			if ds := parseFloats(v); len(ds) > 0 {
+				paint.dash = ds
 			}
-			// stroke-dasharray (upstream resvg dashes): a list of
-			// on/off lengths; odd counts repeat once (SVG spec).
-			if v, ok := n.attr("stroke-dasharray"); ok && v != "" && v != "none" {
-				if ds := parseFloats(v); len(ds) > 0 {
-					paint.dash = ds
-				}
-			}
-			// stroke-dashoffset shifts the dash pattern start (SVG spec;
-			// negative values shift the pattern forward).
-			if v, ok := n.attr("stroke-dashoffset"); ok && v != "" {
-				if f, ok := parseFloatStrict(v); ok {
-					paint.dashOffset = f
-				}
+		}
+		// stroke-dashoffset shifts the dash pattern start (SVG spec;
+		// negative values shift the pattern forward).
+		if v, ok := n.attr("stroke-dashoffset"); ok && v != "" {
+			if f, ok := parseFloatStrict(v); ok {
+				paint.dashOffset = f
 			}
 		}
 	}
@@ -1588,7 +1707,7 @@ func parseSVGColor(s string) (gc.Hsla, bool) {
 			return gc.RGB(uint32(v)).Hsla(), true
 		}
 	}
-	// rgb(r,g,b) / rgba(r,g,b,a) functional notation.
+	// rgb(r, g, b) / rgba(r, g, b, a) functional notation.
 	if strings.HasPrefix(s, "rgb(") && strings.HasSuffix(s, ")") {
 		f := parseFloats(s[4 : len(s)-1])
 		if len(f) >= 3 {
@@ -1864,7 +1983,7 @@ var _ = fmt.Sprintf
 var _ = math.Pi
 
 // ---------------------------------------------------------------------------
-// Stroke dashing (upstream resvg stroke-dasharray)
+// Stroke dashing (the SVG renderer stroke-dasharray)
 // ---------------------------------------------------------------------------
 
 // dashSegments splits a flattened path into dash segments: walking the

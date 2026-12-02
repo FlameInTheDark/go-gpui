@@ -132,7 +132,7 @@ func TestVTableAnchors(t *testing.T) {
 		// Inheritance anchors for the composition tables: the
 		// factory's CreateSwapChain sits at 10 (well-known from DXGI
 		// hooks), and the first inherited IDXGIFactory2 method lands
-		// right after IDXGIFactory1::IsCurrent.
+		// right after IDXGIFactory1.IsCurrent.
 		{idxgiFactory2VTable, 10, "CreateSwapChain"},
 		{idxgiFactory2VTable, 13, "IsCurrent"},
 		{idxgiFactory2VTable, 24, "CreateSwapChainForComposition"},

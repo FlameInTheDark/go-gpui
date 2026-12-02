@@ -2,7 +2,7 @@ package layout
 
 import "math"
 
-// computeLeaf ports taffy's compute_leaf_layout: applies padding/border,
+// computeLeaf implements the layout engine's compute_leaf_layout: applies padding/border,
 // aspect ratio and min/max sizes to a childless node, then defers to its
 // measure function (or zero) to determine the content size.
 //
@@ -10,7 +10,7 @@ import "math"
 // border box; the caller is expected to have already subtracted the node's
 // margins from it.
 func (t *Tree) computeLeaf(node Node, style *Style, input layoutInput) layoutOutput {
-	// Percentage resolution basis (taffy uses the parent's inner size; we
+	// Percentage resolution basis (the layout engine uses the parent's inner size; we
 	// approximate with the definite available width).
 	parentW := float32(0)
 	if v, ok := input.available.IsDefiniteAxis(true); ok {
@@ -74,8 +74,10 @@ func (t *Tree) computeLeaf(node Node, style *Style, input layoutInput) layoutOut
 
 	// Measure the node with the known dimensions (auto where unknown).
 	var measured SizeResult
-	if t.measure[node] != nil {
-		measured = t.measure[node](input.known, avail)
+	if m := t.measure[node]; m != nil {
+		measured = m(input.known, avail)
+	} else if mi := t.measureI[node]; mi != nil {
+		measured = mi.Measure(input.known, avail)
 	}
 
 	// Final size: known/style size, else measured + padding/border.
@@ -101,7 +103,7 @@ func (t *Tree) computeLeaf(node Node, style *Style, input layoutInput) layoutOut
 	}
 
 	// A scroll container's own trailing padding is part of its scrollable
-	// overflow region (taffy scrollable_overflow_rect).
+	// overflow region (the layout engine scrollable_overflow_rect).
 	scrollW, scrollH := w, h
 	if style.Overflow[0] != OverflowVisible || style.Overflow[1] != OverflowVisible {
 		scrollW = padding[3] + measured.Width + padding[1]

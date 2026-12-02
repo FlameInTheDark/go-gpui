@@ -35,7 +35,7 @@ func TestPixelsArithmetic(t *testing.T) {
 	}
 }
 
-func TestPixelsToI32RustAsSemantics(t *testing.T) {
+func TestPixelsToI32ConversionSemantics(t *testing.T) {
 	if Px(float32(math.NaN())).ToI32() != 0 {
 		t.Fatal("nan should map to 0")
 	}

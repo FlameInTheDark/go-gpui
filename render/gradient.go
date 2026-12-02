@@ -7,16 +7,16 @@ import (
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
 
-// This file ports the wgsl color pipeline exactly:
+// This file implements the shader color pipeline exactly:
 //
-//   - hslaToRgba treats the HSL math as producing "linear" values (per the
-//     upstream comment), which numerically equals the standard HSL formula.
-//   - Solid colors use that value directly.
-//   - Gradients: endpoints are converted once (linear->sRGB for the sRGB
-//     space, linear->Oklab for Oklab); the mixed pixel color is converted
-//     back to linear (srgba_to_linear / oklab_to_linear_srgb) and dithered;
-//     compositing (over) happens in that space and is written raw to the
-//     non-sRGB framebuffer, exactly like the upstream pipeline.
+// - hslaToRgba treats the HSL math as producing "linear" values (per the
+// shader's comment), which numerically equals the standard HSL formula.
+// - Solid colors use that value directly.
+// - Gradients: endpoints are converted once (linear->sRGB for the sRGB
+// space, linear->Oklab for Oklab); the mixed pixel color is converted
+// back to linear (srgba_to_linear / oklab_to_linear_srgb) and dithered;
+// compositing (over) happens in that space and is written raw to the
+// non-sRGB framebuffer, exactly like the pipeline.
 
 type rgbaF struct {
 	R, G, B, A float32
@@ -143,7 +143,7 @@ func cbrt(v float32) float32 {
 	return float32(math.Cbrt(float64(v)))
 }
 
-// over is the shader's over() (source-over in the working space).
+// over is the shader's over (source-over in the working space).
 func over(below, above rgbaF) rgbaF {
 	alpha := above.A + below.A*(1.0-above.A)
 	if alpha == 0 {
@@ -208,7 +208,7 @@ func oklabToRgba(o oklab) rgbaF {
 	return rgbaF{R: o.L, G: o.A, B: o.B, A: o.alpha}
 }
 
-// backgroundColor evaluates a Background at a position. Port of the wgsl
+// backgroundColor evaluates a Background at a position. Implementation of the shader
 // background_color (gradients with aspect-corrected CSS angle, slash
 // pattern, checkerboard).
 func backgroundColor(p preparedBackground, bg gc.Background, bounds geometry.Bounds[geometry.ScaledPixels], x, y float32, pixX, pixY int) rgbaF {

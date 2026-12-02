@@ -1,6 +1,8 @@
 package elements
 
 import (
+	"unicode/utf8"
+
 	gc "github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/font"
 	"github.com/FlameInTheDark/go-gpui/geometry"
@@ -17,7 +19,7 @@ type (
 	BoxShadow    = style.BoxShadow
 )
 
-// Text renders a styled string (upstream elements/text.rs, condensed).
+// Text renders a styled string (, condensed).
 type Text struct {
 	value         string
 	id            gpui.ElementId
@@ -27,12 +29,17 @@ type Text struct {
 	width *geometry.Pixels
 	// runs overrides the window text style with explicit spans.
 	runs []text.TextRun
+	// fontOverrides replaces the font family for byte ranges (
+	// StyledText.with_font_family_overrides).
+	fontOverrides []FontFamilyOverride
+	// overrideBuf is the scratch output of applying fontOverrides.
+	overrideBuf []text.TextRun
 	// highlight applies a highlight over ranges.
 	highlights []TextHighlight
 	// markedRange is the IME preedit (marked text) range, painted with
 	// the platform inline-IME highlight: a translucent background over
 	// the marked text plus a stronger one for the selected clause
-	// (upstream InputHandler::marked_range rendering inside the text
+	// (InputHandler.marked_range rendering inside the text
 	// element).
 	markedRange   [2]int
 	selectedRange [2]int
@@ -40,16 +47,48 @@ type Text struct {
 	hasSelected   bool
 	caretIndex    int
 	caretColor    *gc.Hsla
+	// layoutValue is the string used for layout/painting after applying the
+	// text transform. It has the same UTF-8 byte length as value, so run
+	// ranges and caret indices still address the same source positions.
+	layoutValue string
 	// layout cache per frame
 	layout *text.LineLayout
+	// layoutBounds/layoutLineHeight are captured at prepaint for the public
+	// TextLayout query API.
+	layoutBounds     geometry.Bounds[geometry.Pixels]
+	layoutLineHeight geometry.Pixels
+	hasLayoutBounds  bool
 	// shapeMemo caches this frame's shaping: elements are measured
 	// several times per frame (flex base size, cross size, final
 	// layout) and then prepainted; shaping is deterministic for the
 	// same inputs, so the repeated calls reuse the first result.
-	memo *shapeMemo
+	memo    shapeMemo
+	hasMemo bool
 	// meta is the run metadata of the memoized shaping (fonts +
-	// lengths; colors never affect layout).
-	meta []runMeta
+	// lengths; colors never affect layout). Small text (the common
+	// case) keeps it inline so shaping a text element allocates no
+	// slice; metaBig takes over for longer run lists.
+	meta    [4]runMeta
+	metaN   int
+	metaBig []runMeta
+	// Inline scratch for the per-frame run/font-run lists and the shaped
+	// layout. Text is measured for every visible label on every frame, so
+	// the one-element slices these used to be were a top frame allocator.
+	runsBuf     [4]text.TextRun
+	fontRunsBuf [4]text.FontRun
+	shapeObj    textShape
+	// measureWin/measureStyle capture what Measure needs from the window
+	// text style at RequestLayout time, so the element itself can be the
+	// layout measurer (see layout.Measured) instead of a closure.
+	measureWin   *gpui.Window
+	measureStyle style.TextStyle
+}
+
+// textShape holds one element's shaped line plus its wrap state; both live
+// inline in the Text element so shaping allocates nothing.
+type textShape struct {
+	layout  text.LineLayout
+	wrapped text.WrappedLineLayout
 }
 
 // shapeMemo is the per-instance shaping cache key + result.
@@ -104,7 +143,7 @@ func (t *Text) WithWidth(width geometry.Pixels) *Text {
 }
 
 // WithMarkedRange sets the IME marked-text (preedit) range and the
-// selected clause inside it (upstream marked_range/selected_range on the
+// selected clause inside it (marked_range/selected_range on the
 // input handler): the marked text paints with the inline-IME highlight
 // background and the selected clause with a stronger one, like macOS
 // inline composition. Ranges are byte offsets into the value.
@@ -123,20 +162,74 @@ func (t *Text) WithMarkedRange(marked [2]int, selected [2]int) *Text {
 // color of the fallback run (it has no effect on explicit runs, which carry
 // their own colors).
 func (t *Text) styleRuns(ts style.TextStyle, value string) []text.TextRun {
+	var runs []text.TextRun
 	if t.runs != nil {
-		return t.runs
+		runs = t.runs
+	} else {
+		r := runOf(ts, value)
+		if t.colorOverride != nil {
+			r.Color = *t.colorOverride
+		}
+		t.runsBuf[0] = r
+		runs = t.runsBuf[:1]
 	}
-	r := runOf(ts, value)
-	if t.colorOverride != nil {
-		r.Color = *t.colorOverride
+	if len(t.fontOverrides) == 0 {
+		return runs
 	}
-	return []text.TextRun{r}
+	// Split runs at override boundaries and relabel the family. Overrides
+	// are byte ranges (they survive text transforms, which are
+	// byte-length preserving).
+	out := t.overrideBuf[:0]
+	pos := 0
+	for i := range runs {
+		r := runs[i]
+		end := pos + r.Len
+		if end > len(value) {
+			end = len(value)
+		}
+		cur := pos
+		for cur < end {
+			next := end
+			family := ""
+			for _, o := range t.fontOverrides {
+				if o.Start <= cur && o.End > cur {
+					if o.End < next {
+						next = o.End
+					}
+					family = o.Family
+				} else if o.Start > cur && o.Start < next {
+					next = o.Start
+				}
+			}
+			if next <= cur {
+				next = end
+			}
+			part := r
+			part.Len = next - cur
+			if family != "" {
+				part.Font.Family = family
+			}
+			out = append(out, part)
+			cur = next
+		}
+		pos = end
+	}
+	// Drop any zero-length parts produced at range boundaries.
+	n := 0
+	for _, r := range out {
+		if r.Len > 0 {
+			out[n] = r
+			n++
+		}
+	}
+	t.overrideBuf = out[:n]
+	return t.overrideBuf
 }
 
 // WithDefaultHighlights computes runs from highlights over a base style.
 func (t *Text) WithDefaultHighlights(base style.TextStyle, highlights []TextHighlight) *Text {
 	t.highlights = highlights
-	// Build runs eagerly like upstream.
+	// Build runs eagerly.
 	ts := base
 	var runs []text.TextRun
 	pos := 0
@@ -156,7 +249,7 @@ func (t *Text) WithDefaultHighlights(base style.TextStyle, highlights []TextHigh
 }
 
 func runOf(ts style.TextStyle, s string) text.TextRun {
-	r := text.TextRun{Len: len(s), Font: ts.ToFont(), Color: ts.Color}
+	r := text.TextRun{Len: len(s), Font: ts.ToFont(), Color: ts.Color, LetterSpacing: ts.LetterSpacing}
 	if ts.BackgroundColor != nil {
 		r.BackgroundColor = ts.BackgroundColor
 	}
@@ -187,10 +280,16 @@ func (t *Text) RequestLayout(w *gpui.Window) {
 		st.MinSize.Width = geometry.LengthFromPixels(0)
 		st.FlexGrow = 1 // the caret can use the field's spare space after the last glyph
 	}
-	w.RequestMeasuredLayout(st, func(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
-		l := t.shape(w, ts, known, available)
-		return layout.SizeResult{Width: l.Width.AsF32(), Height: lineHeights(l, ts, w.RemSize())}
-	})
+	t.measureWin, t.measureStyle = w, ts
+	w.RequestMeasuredLayoutWith(st, t)
+}
+
+// Measure implements [layout.Measured]: the layout tree calls the element
+// directly instead of a closure.
+func (t *Text) Measure(known layout.SizeDimension, available layout.AvailableSpace) layout.SizeResult {
+	w, ts := t.measureWin, t.measureStyle
+	l := t.shape(w, ts, known, available)
+	return layout.SizeResult{Width: l.Width.AsF32(), Height: lineHeights(l, ts, w.RemSize())}
 }
 
 func lineHeights(l *text.LineLayout, ts style.TextStyle, rem geometry.Pixels) float32 {
@@ -211,7 +310,7 @@ func lineHeights(l *text.LineLayout, ts style.TextStyle, rem geometry.Pixels) fl
 //
 // ts is the text style CAPTURED when the element requested layout - the
 // measure closure runs during ComputeLayout, after the ancestor div's
-// WithTextStyle has been popped, so re-reading w.TextStyle() there shaped
+// WithTextStyle has been popped, so re-reading w.TextStyle there shaped
 // every styled text (TextSize/FontFamily refinements) at the default size:
 // the width, wrap count and line heights then disagreed with the painted
 // result (a TextSize(22) title measured as 16px, wrapped in layout and
@@ -222,6 +321,10 @@ func (t *Text) shape(w *gpui.Window, ts style.TextStyle, known layout.SizeDimens
 		return &text.LineLayout{}
 	}
 	fontSize := ts.FontSize.ToPixels(w.RemSize())
+	value := t.value
+	if ts.TextTransform != nil {
+		value = style.ApplyTextTransform(value, *ts.TextTransform)
+	}
 
 	// Wrapping width (None = unwrapped).
 	var wrapWidth *geometry.Pixels
@@ -243,44 +346,38 @@ func (t *Text) shape(w *gpui.Window, ts style.TextStyle, known layout.SizeDimens
 	// skip the FontID lookups entirely. With explicit runs the metadata
 	// captured last call is compared against the runs; without them the
 	// single fallback run is compared against the window text style.
-	if t.memo != nil && runMetaMatches(t.meta, t.runs, ts, t.value) &&
-		t.memo.value == t.value && t.memo.fontSize == fontSize.AsF32() &&
+	if t.hasMemo && runMetaMatches(t.metaSlice(), t.runs, ts, t.value) &&
+		t.memo.value == value && t.memo.fontSize == fontSize.AsF32() &&
 		t.memo.wrapSet == (wrapWidth != nil) &&
 		(!t.memo.wrapSet || t.memo.wrapW == wrapWidth.AsF32()) &&
 		t.memo.clamp == maxLines {
-		l := *t.memo.layout // fresh clone per call: WrapLines/Wrapped are per-caller state
-		return &l
+		return t.memo.layout
 	}
 
 	// Resolve runs (color not needed for metrics, but kept consistent).
-	runs := t.styleRuns(ts, t.value)
-	// FontRuns from runs (merge same-font neighbors). FontID is a cached
-	// system lookup.
-	var fontRuns []text.FontRun
-	for _, r := range runs {
-		id, _ := sys.FontID(r.Font)
-		if len(fontRuns) > 0 && fontRuns[len(fontRuns)-1].FontID == id {
-			fontRuns[len(fontRuns)-1].Len += r.Len
-		} else {
-			fontRuns = append(fontRuns, text.FontRun{Len: r.Len, FontID: id})
-		}
-	}
+	runs := t.styleRuns(ts, value)
+	fontRuns := t.buildFontRuns(sys, runs)
 
-	shaped := sys.LayoutLine(t.value, fontSize, fontRuns)
-	l := *shaped // clone: WrapLines/Wrapped are per-caller state
+	shaped := sys.LayoutLine(value, fontSize, fontRuns)
+	// The element's own copy carries WrapLines/Wrapped (per-caller state);
+	// both live inline so a shape allocates no layout object.
+	l := &t.shapeObj.layout
+	*l = *shaped
 
-	wrapped := &text.WrappedLineLayout{Unwrapped: shaped, WrapWidth: wrapWidth}
+	wrapped := &t.shapeObj.wrapped
+	*wrapped = text.WrappedLineLayout{Unwrapped: shaped, WrapWidth: wrapWidth}
 	if wrapWidth != nil {
-		wr := sys.WrapBoundariesWithIndent(shaped, t.value, *wrapWidth, maxLines)
+		wr := sys.WrapBoundariesWithIndent(shaped, value, *wrapWidth, maxLines)
 		wrapped.WrapBoundaries = wr.Boundaries
 		wrapped.Indent = wr.Indent
 	}
 	l.WrapLines = len(wrapped.WrapBoundaries) + 1
 	l.Wrapped = wrapped
 
-	t.meta = captureRunMeta(runs)
-	t.memo = &shapeMemo{
-		value:    t.value,
+	t.layoutValue = value
+	t.setRunMeta(runs)
+	t.memo = shapeMemo{
+		value:    value,
 		fontSize: fontSize.AsF32(),
 		wrapSet:  wrapWidth != nil,
 		wrapW: func() float32 {
@@ -290,25 +387,98 @@ func (t *Text) shape(w *gpui.Window, ts style.TextStyle, known layout.SizeDimens
 			return 0
 		}(),
 		clamp:  maxLines,
-		layout: &l,
+		layout: l,
 	}
-	return &l
+	t.hasMemo = true
+	return l
 }
 
-// runMeta is the layout-relevant part of one run (font identity + length).
+// buildFontRuns resolves TextRuns to shaping FontRuns, merging neighbors
+// that share a font, letter spacing and width. FontID is a cached system
+// lookup.
+func (t *Text) buildFontRuns(sys *text.System, runs []text.TextRun) []text.FontRun {
+	fontRuns := t.fontRunsBuf[:0]
+	for _, r := range runs {
+		id, _ := sys.FontID(r.Font)
+		width := r.Font.Width.Percent()
+		var spacing float32
+		if r.LetterSpacing != nil {
+			spacing = r.LetterSpacing.AsF32()
+		}
+		if n := len(fontRuns); n > 0 {
+			last := &fontRuns[n-1]
+			lastSpacing := float32(0)
+			if last.LetterSpacing != nil {
+				lastSpacing = last.LetterSpacing.AsF32()
+			}
+			if last.FontID == id && lastSpacing == spacing && last.FontWidth == width {
+				last.Len += r.Len
+				continue
+			}
+		}
+		fontRuns = append(fontRuns, text.FontRun{
+			Len:           r.Len,
+			FontID:        id,
+			LetterSpacing: r.LetterSpacing,
+			FontWidth:     width,
+		})
+	}
+	return fontRuns
+}
+
+// metaSlice returns the captured run metadata slice.
+func (t *Text) metaSlice() []runMeta {
+	if t.metaBig != nil {
+		return t.metaBig
+	}
+	return t.meta[:t.metaN]
+}
+
+// setRunMeta captures the layout-relevant parts of runs. Up to four runs
+// (the common case) use the inline array, so no allocation.
+func (t *Text) setRunMeta(runs []text.TextRun) {
+	if len(runs) > len(t.meta) {
+		if cap(t.metaBig) < len(runs) {
+			t.metaBig = make([]runMeta, len(runs))
+		} else {
+			t.metaBig = t.metaBig[:len(runs)]
+		}
+		for i := range runs {
+			t.metaBig[i] = runMetaOf(&runs[i])
+		}
+		return
+	}
+	t.metaBig = nil
+	for i := range runs {
+		t.meta[i] = runMetaOf(&runs[i])
+	}
+	t.metaN = len(runs)
+}
+
+// runMeta is the layout-relevant part of one run (font identity,
+// letter spacing, width + length).
 type runMeta struct {
-	family string
-	weight font.FontWeight
-	style  font.FontStyle
-	length int
+	family  string
+	weight  font.FontWeight
+	width   float32
+	style   font.FontStyle
+	spacing float32
+	length  int
 }
 
-func captureRunMeta(runs []text.TextRun) []runMeta {
-	m := make([]runMeta, len(runs))
-	for i, r := range runs {
-		m[i] = runMeta{family: r.Font.Family, weight: r.Font.Weight, style: r.Font.Style, length: r.Len}
+func runMetaOf(r *text.TextRun) runMeta {
+	spacing := float32(0)
+	if r.LetterSpacing != nil {
+		spacing = r.LetterSpacing.AsF32()
 	}
-	return m
+	return runMeta{
+		family:  r.Font.Family,
+		weight:  r.Font.Weight,
+		width:   r.Font.Width.Percent(),
+		style:   r.Font.Style,
+		spacing: spacing,
+		length:  r.Len,
+	}
 }
 
 // runMetaMatches reports whether the runs that produced the memo are
@@ -323,19 +493,23 @@ func runMetaMatches(meta []runMeta, runs []text.TextRun, ts style.TextStyle, val
 		if len(meta) != 1 {
 			return false
 		}
+		spacing := float32(0)
+		if ts.LetterSpacing != nil {
+			spacing = ts.LetterSpacing.AsF32()
+		}
 		return meta[0].family == ts.FontFamily &&
 			meta[0].weight == ts.FontWeight &&
+			meta[0].width == ts.FontWidth.Percent() &&
 			meta[0].style == ts.FontStyle &&
+			meta[0].spacing == spacing &&
 			meta[0].length == len(value)
 	}
 	if len(meta) != len(runs) {
 		return false
 	}
 	for i := range runs {
-		if meta[i].family != runs[i].Font.Family ||
-			meta[i].weight != runs[i].Font.Weight ||
-			meta[i].style != runs[i].Font.Style ||
-			meta[i].length != runs[i].Len {
+		m := runMetaOf(&runs[i])
+		if meta[i] != m {
 			return false
 		}
 	}
@@ -344,51 +518,66 @@ func runMetaMatches(meta []runMeta, runs []text.TextRun, ts style.TextStyle, val
 
 // Prepaint implements Element.
 func (t *Text) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
+	t.prepaintAt(w, bounds)
+}
+
+// prepaintAt shapes the text for the given bounds and records them for the
+// public TextLayout API. Wrappers (StyledText/InteractiveText) call it with
+// their own element bounds so the layout reports window-space positions.
+func (t *Text) prepaintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
 	gpui.UseElementState(w, func() *text.LineLayout { return nil }, func(s **text.LineLayout) {
 		*s = t.shape(w, w.TextStyle(), layout.SizeDimension{Width: layout.LengthDimension(bounds.Size.Width.AsF32())}, layout.DefiniteAvailable(bounds.Size.Width.AsF32(), bounds.Size.Height.AsF32()))
 		t.layout = *s
 	})
+	t.layoutBounds = bounds
+	t.layoutLineHeight = geometry.Px(w.TextStyle().LineHeightInPixels(w.RemSize()))
+	t.hasLayoutBounds = true
 }
 
 // Paint implements Element.
 func (t *Text) Paint(w *gpui.Window) {
+	t.paintAt(w, w.ElementBounds(t), true)
+}
+
+func (t *Text) paintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels], accessible bool) {
 	if t.layout == nil {
 		return
 	}
-	// Accessibility: static text nodes carry their value (upstream
-	// accesskit StaticText).
-	idx := w.AppendA11yNode(gpui.AccessibilityNode{
-		Role:   gpui.AccessibilityStaticText,
-		Label:  t.value,
-		Value:  t.value,
-		Bounds: w.ElementBounds(t),
-	})
-	w.PushA11yParent(idx)
-	w.PopA11yParent(idx)
+	if accessible {
+		// Accessibility: static text nodes carry their value (
+		// the accessibility layer StaticText).
+		idx := w.AppendA11yNode(gpui.AccessibilityNode{
+			Role:   gpui.AccessibilityStaticText,
+			Label:  t.value,
+			Value:  t.value,
+			Bounds: bounds,
+		})
+		w.PushA11yParent(idx)
+		w.PopA11yParent(idx)
+	}
 	ts := w.TextStyle()
-	bounds := w.ElementBounds(t)
 	rem := w.RemSize()
 	lineHeight := geometry.Px(ts.LineHeightInPixels(rem))
 	sys := w.TextSystem()
 
 	// Truncation.
-	value := t.value
+	value := t.layoutValue
+	if value == "" && t.value != "" {
+		value = t.value
+	}
 	truncated := false
 	if ts.TextOverflow != nil && t.layout.Width.AsF32() > bounds.Size.Width.AsF32()+0.5 {
 		truncated = true
-		value = truncateString(value, t.layout, bounds.Size.Width, ts.TextOverflow.Affix)
+		affixWidth := float32(0)
+		if ts.TextOverflow.Affix != "" {
+			ar := sys.LayoutLine(ts.TextOverflow.Affix, ts.FontSize.ToPixels(rem), t.buildFontRuns(sys, t.styleRuns(ts, ts.TextOverflow.Affix)))
+			affixWidth = ar.Width.AsF32()
+		}
+		value = truncateString(value, t.layout, bounds.Size.Width, *ts.TextOverflow, affixWidth)
 		t.layout = nil
 		// Reshape the truncated string.
 		runs := t.styleRuns(ts, value)
-		var fontRuns []text.FontRun
-		for _, r := range runs {
-			id, _ := sys.FontID(r.Font)
-			if len(fontRuns) > 0 && fontRuns[len(fontRuns)-1].FontID == id {
-				fontRuns[len(fontRuns)-1].Len += r.Len
-			} else {
-				fontRuns = append(fontRuns, text.FontRun{Len: r.Len, FontID: id})
-			}
-		}
+		fontRuns := t.buildFontRuns(sys, runs)
 		t.layout = sys.LayoutLine(value, ts.FontSize.ToPixels(rem), fontRuns)
 	}
 
@@ -461,7 +650,7 @@ func (t *Text) Paint(w *gpui.Window) {
 		paintLine(w, sys, t.layout, decoRuns, rowOrigin, baseline, lineHeight, ts, rem, value, rr[0], rr[1])
 		// IME marked text (preedit): a translucent highlight over
 		// the marked range and a stronger one over the selected
-		// clause (upstream marked_range/selected_range painting).
+		// clause (marked_range/selected_range painting).
 		if t.hasMarked {
 			rowBaseX := t.layout.XForIndex(rr[0]).AsF32()
 			markedX := t.layout.XForIndex(clampInt(t.markedRange[0], rr[0], rr[1])).AsF32() - rowBaseX
@@ -517,7 +706,7 @@ func paintLine(w *gpui.Window, sys *text.System, l *text.LineLayout, runs []text
 	origin geometry.Point[geometry.Pixels], baseline, lineHeight geometry.Pixels, ts style.TextStyle, rem geometry.Pixels, value string,
 	rowStart, rowEnd int) {
 
-	// Underline y (upstream underline_y_offset).
+	// Underline y (underline_y_offset).
 	underlineY := geometry.Px((lineHeight.AsF32()-l.Ascent.AsF32()+l.Descent.AsF32())/2 + l.Ascent.AsF32() + l.Descent.AsF32()*0.618)
 
 	// rowX maps an unwrapped-layout byte index to this wrapped row's
@@ -532,7 +721,7 @@ func paintLine(w *gpui.Window, sys *text.System, l *text.LineLayout, runs []text
 	}
 	// Pass 1: run backgrounds. They must be painted BEFORE the glyphs:
 	// selection and match highlights are translucent backgrounds over the
-	// text, not overlays that hide it (upstream paints the background
+	// text, not overlays that hide it (paints the background
 	// layer first, then the glyph layer on top). A run is clipped to the
 	// row's byte range: wrapped rows paint only their slice.
 	runStart := 0
@@ -584,7 +773,11 @@ func paintLine(w *gpui.Window, sys *text.System, l *text.LineLayout, runs []text
 						continue
 					}
 					pen := geometry.Point[geometry.Pixels]{X: origin.X.Add(g.Position.X).Sub(geometry.Px(rowBaseX)), Y: origin.Y.Add(baseline).Add(g.Position.Y)}
-					w.PaintGlyph(pen, sr.FontID, g.ID, l.FontSize, run.Color)
+					scaleX := sr.Width / 100
+					if scaleX <= 0 {
+						scaleX = 1
+					}
+					w.PaintGlyphScaled(pen, sr.FontID, g.ID, l.FontSize, run.Color, scaleX)
 				}
 			}
 			width := geometry.Px(endX.AsF32() - startX.AsF32())
@@ -629,38 +822,96 @@ func maxIntLocal(a, b int) int {
 	return b
 }
 
-// truncateString cuts the text to fit a width with an affix.
-func truncateString(value string, l *text.LineLayout, width geometry.Pixels, affix string) string {
-	if l == nil || width.AsF32() <= 0 {
+// truncateString cuts text to fit width and inserts overflow.Affix at the
+// cut. affixWidth is the shaped width of the affix; the retained part is
+// measured against width-affixWidth. The cut always lands on a UTF-8 rune
+// boundary. Kind selects end, start or middle truncation.
+func truncateString(value string, l *text.LineLayout, width geometry.Pixels, overflow style.TextOverflow, affixWidth float32) string {
+	if l == nil || width.AsF32() <= 0 || len(value) == 0 {
 		return value
 	}
-	idx, ok := l.IndexForX(width)
-	if !ok {
-		idx = l.Len
+	affix := overflow.Affix
+	avail := width.AsF32() - affixWidth
+	if avail < 0 {
+		avail = 0
 	}
-	if idx <= 0 || idx >= len(value) {
-		// Try to leave room for the affix by binary search.
+	if l.Width.AsF32() <= avail {
+		return value
+	}
+	// indexAtWidth returns the largest rune-boundary byte index whose x is
+	// <= target on the shaped line.
+	indexAtWidth := func(target float32) int {
 		lo, hi := 0, len(value)
 		for lo < hi {
 			mid := (lo + hi) / 2
-			if l.XForIndex(mid).AsF32() <= width.AsF32() {
+			if l.XForIndex(mid).AsF32() <= target {
 				lo = mid + 1
 			} else {
 				hi = mid
 			}
 		}
-		idx = lo
+		idx := lo - 1
+		if idx <= 0 {
+			return 0
+		}
+		if idx > len(value) {
+			idx = len(value)
+		}
+		for idx > 0 && !utf8.RuneStart(value[idx]) {
+			idx--
+		}
+		return idx
 	}
-	if idx >= len(value) {
-		return value
+	// indexForSuffix returns the smallest rune-boundary byte index whose
+	// suffix fits in target pixels.
+	indexForSuffix := func(target float32) int {
+		lo, hi := 0, len(value)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if l.Width.AsF32()-l.XForIndex(mid).AsF32() > target {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		idx := lo
+		for idx < len(value) && !utf8.RuneStart(value[idx]) {
+			idx++
+		}
+		if idx > len(value) {
+			idx = len(value)
+		}
+		return idx
 	}
-	// Reserve affix width approximately by slicing bytes to runes.
-	runes := []rune(value[:idx])
-	affixRunes := len([]rune(affix))
-	if affixRunes < len(runes) {
-		runes = runes[:len(runes)-affixRunes]
+
+	switch overflow.Kind {
+	case style.TextOverflowTruncateStart:
+		start := indexForSuffix(avail)
+		if start <= 0 {
+			return affix
+		}
+		return affix + value[start:]
+	case style.TextOverflowTruncateMiddle:
+		// The implementation keeps about two thirds of the width for the front and
+		// one third for the tail, with the affix between them.
+		frontAvail := avail * 2 / 3
+		backAvail := avail - frontAvail
+		end := indexAtWidth(frontAvail)
+		start := indexForSuffix(backAvail)
+		if start < end {
+			start = end
+		}
+		if end <= 0 && start >= len(value) {
+			return affix
+		}
+		return value[:end] + affix + value[start:]
+	default:
+		end := indexAtWidth(avail)
+		if end <= 0 {
+			return affix
+		}
+		return value[:end] + affix
 	}
-	return string(runes) + affix
 }
 
 var _ = geometry.Px(0)

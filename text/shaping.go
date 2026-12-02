@@ -18,7 +18,7 @@ import (
 // mark-to-base/mark-to-mark lookup matched — an attachment to its base glyph
 // (anchor deltas in font design units).
 
-// maxLookupNesting bounds contextual lookup recursion (upstream shapers cap
+// maxLookupNesting bounds contextual lookup recursion (shapers cap
 // nesting depth at 6).
 const maxLookupNesting = 6
 
@@ -36,7 +36,7 @@ type bufGlyph struct {
 	baseIdx  int
 	attachDX int
 	attachDY int
-	// Ligature bookkeeping (upstream lig_id/lig_comp): marks absorbed by a
+	// Ligature bookkeeping (lig_id/lig_comp): marks absorbed by a
 	// ligature substitution remember which component they belong to, so
 	// MarkToLigature positioning can pick the right component anchor.
 	ligID   int
@@ -57,7 +57,7 @@ type shaper struct {
 	gsub *sfnt.LayoutTable
 	gpos *sfnt.LayoutTable
 	// script is the span's OpenType script tag (rune-derived); feature
-	// records are selected per script like upstream shapers.
+	// records are selected per script, as script shapers do.
 	script string
 	buf    []bufGlyph
 	// joiningData caches the font-derived joining coverage sets.
@@ -84,7 +84,7 @@ var gposFeatureOrder = []string{"kern", "mark", "mkmk"}
 func (sh *shaper) shape() {
 	if sh.gsub != nil {
 		// Snapshot the joining state from the base glyph identities before
-		// any substitution (upstream computes Arabic joining from characters
+		// any substitution (computes Arabic joining from characters
 		// before shaping; substituted form glyphs are not in the form
 		// coverages, so joining must not be re-derived mid-pipeline).
 		sh.snapshotJoining()
@@ -105,7 +105,7 @@ func (sh *shaper) shape() {
 		sh.applyLegacyKern()
 	}
 	// Fonts without mark-attachment data for every mark still need their
-	// combining marks over their bases (upstream fallback positioning).
+	// combining marks over their bases (fallback positioning).
 	sh.fallbackMarkPositioning()
 }
 
@@ -415,7 +415,7 @@ func (sh *shaper) gsubLigature(lk sfnt.Lookup, sub sfnt.Subtable, pos int) (int,
 		}
 		// Match components 1..compCount-1 after pos, honoring the lookup
 		// flag's skip rules. Marks skipped between components join the
-		// component they follow (upstream lig_id/lig_comp), so a later
+		// component they follow (lig_id/lig_comp), so a later
 		// MarkToLigature lookup positions them on the right component.
 		idx := pos
 		matched := true
@@ -766,7 +766,7 @@ func (sh *shaper) applyChainContext(table *sfnt.LayoutTable, sub sfnt.Subtable, 
 	return false
 }
 
-// matchGlyphSequence matches input glyph ids at rule[seqOff:] after pos.
+// matchGlyphSequence matches input glyph ids at rule[seqOff: ] after pos.
 func (sh *shaper) matchGlyphSequence(rule []byte, seqOff int, count int, pos int, flag uint16) bool {
 	idx := pos
 	for c := 0; c < count; c++ {
@@ -778,7 +778,7 @@ func (sh *shaper) matchGlyphSequence(rule []byte, seqOff int, count int, pos int
 	return true
 }
 
-// matchClassSequence matches input classes at rule[seqOff:] after pos.
+// matchClassSequence matches input classes at rule[seqOff: ] after pos.
 // Class 0 in a rule matches glyphs whose class is 0 (not in the class def).
 func (sh *shaper) matchClassSequence(d []byte, classDefOff int, rule []byte, seqOff int, count int, pos int, flag uint16) bool {
 	idx := pos

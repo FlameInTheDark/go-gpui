@@ -50,7 +50,7 @@ func assertBounds(t *testing.T, name string, b geometry.Bounds[geometry.Pixels],
 }
 
 // TestAnchoredFlipsWhenOverflowingBottom verifies the child flips vertically
-// when it would overflow the window bottom (upstream AnchoredFitMode::
+// when it would overflow the window bottom (AnchoredFitMode: :
 // SwitchAnchor: the corner switches along the axis when the flipped side
 // fits). The trigger sits near the bottom of a 400x300 window; a 120px-tall
 // menu pinned with its top-left corner to the trigger's top-left corner
@@ -108,8 +108,8 @@ func TestAnchoredSwitchesAnchorHorizontally(t *testing.T) {
 }
 
 // TestAnchoredClampsHorizontally verifies SnapToWindow clamps the child to
-// the window edges instead of flipping the corner (upstream
-// AnchoredFitMode::SnapToWindow: snap desired.right() to limits.right()).
+// the window edges instead of flipping the corner (
+// AnchoredFitMode.SnapToWindow: snap desired.right to limits.right).
 func TestAnchoredClampsHorizontally(t *testing.T) {
 	var menu, trigger *Div
 	win := openAnchoredWindow(t, 400, 300, func(w *gpui.Window) gpui.Element {
@@ -134,8 +134,8 @@ func TestAnchoredClampsHorizontally(t *testing.T) {
 }
 
 // TestAnchoredInPlaceAndOffset verifies the default in-place placement (the
-// child sits at the Anchored element's own layout origin, upstream
-// Placement::InPlace) and that Offset shifts it (upstream Anchored::offset).
+// child sits at the Anchored element's own layout origin, the default
+// in-place placement) and that Offset shifts it (Anchored.offset).
 func TestAnchoredInPlaceAndOffset(t *testing.T) {
 	var menu *Div
 	win := openAnchoredWindow(t, 200, 200, func(w *gpui.Window) gpui.Element {

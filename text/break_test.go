@@ -6,9 +6,9 @@ import (
 )
 
 // TestWrapWithIndentKeepsBlockIndent verifies that wrapped block-indented
-// lines keep their leading indent on every continuation line (upstream
-// IndentAdjustment::SameIndent), and that the indent counts toward the row
-// width like upstream adds indent_width to the row width after each wrap.
+// lines keep their leading indent on every continuation line (
+// IndentAdjustment.SameIndent), and that the indent counts toward the row
+// width because indent_width is added to the row width after each wrap.
 func TestWrapWithIndentKeepsBlockIndent(t *testing.T) {
 	got := WrapWithIndent("    hello world foo bar", 20, 4)
 	want := []string{"    hello world foo", "    bar"}
@@ -40,7 +40,7 @@ func TestWrapWithIndentShortLines(t *testing.T) {
 }
 
 // TestWrapWithIndentUnindentsBlankishRow verifies the up/down adjustment
-// (upstream base_indent = first_non_whitespace_ix - last_wrap_ix): when the
+// (base_indent = first_non_whitespace_ix - last_wrap_ix): when the
 // leading indent fills a whole row, the first visual row is blank-ish and the
 // continuation unindents by one level (one indentWidth), so wrapped rows do
 // not degrade into cascading whitespace-only rows.
@@ -61,7 +61,7 @@ func TestWrapWithIndentUnindentsBlankishRow(t *testing.T) {
 		t.Fatalf("tab blank-ish row = %q, want %q", got, want)
 	}
 
-	// All-whitespace line: single row, no continuation (upstream wraps
+	// All-whitespace line: single row, no continuation (wraps
 	// all-whitespace lines with indent 0).
 	if got := WrapWithIndent("      ", 8, 4); !reflect.DeepEqual(got, []string{"      "}) {
 		t.Fatalf("all-whitespace = %q, want single row", got)
@@ -78,7 +78,7 @@ func TestWrapWithIndentMultiLine(t *testing.T) {
 }
 
 // TestWrapWithIndentHardSplit verifies oversized words are hard-split at the
-// column budget (upstream keeps oversized graphemes intact rather than
+// column budget (keeps oversized graphemes intact rather than
 // dropping them).
 func TestWrapWithIndentHardSplit(t *testing.T) {
 	got := WrapWithIndent("aaaaaaaaaa bb", 5, 4)

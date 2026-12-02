@@ -16,7 +16,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Input events (port of PlatformInput)
+// Input events (implementation of PlatformInput)
 // ---------------------------------------------------------------------------
 
 // MouseButton identifies a mouse button.
@@ -217,11 +217,11 @@ type FileDropEvent struct {
 }
 
 // CompositionPhase is the lifecycle of an IME composition session
-// (upstream IME input, IMEKey handling in platform backends).
+// (IME input, IMEKey handling in platform backends).
 type CompositionPhase uint8
 
 const (
-	// CompositionStarted means the IME began composing (upstream
+	// CompositionStarted means the IME began composing (
 	// WM_IME_STARTCOMPOSITION / mac first marked-text update).
 	CompositionStarted CompositionPhase = 0
 	// CompositionUpdated means the preedit string changed.
@@ -231,10 +231,10 @@ const (
 	CompositionEnded CompositionPhase = 2
 )
 
-// CompositionEvent is an IME composition update (upstream
+// CompositionEvent is an IME composition update (
 // ImeComposition: marked_text, marked_range, selected_range,
 // replaced_range, cursor_offset). Ranges index the CURRENT buffer in
-// UTF-16 units (platform convention: upstream indexes UTF-16 code units).
+// UTF-16 units (platform convention: this implementation indexes UTF-16 code units).
 type CompositionEvent struct {
 	// Phase is the lifecycle stage of this update.
 	Phase CompositionPhase
@@ -242,15 +242,15 @@ type CompositionEvent struct {
 	// committed text (empty when the composition was cancelled).
 	MarkedText string
 	// MarkedRange is the half-open range replaced by MarkedText
-	// (upstream marked_range; nil when unmarked).
+	// (marked_range; nil when unmarked).
 	MarkedRange *[2]int
 	// SelectedRange is the highlighted range inside the composition
-	// (upstream selected_range, e.g. the converted clause).
+	// (selected_range, e.g. the converted clause).
 	SelectedRange [2]int
 	// ReplacedRange is the buffer range the composition replaces
-	// (upstream replaced_range).
+	// (replaced_range).
 	ReplacedRange [2]int
-	// CursorOffset is the caret offset inside MarkedText (upstream
+	// CursorOffset is the caret offset inside MarkedText (
 	// cursor_offset; nil when the IME reports none).
 	CursorOffset *int
 }
@@ -258,8 +258,8 @@ type CompositionEvent struct {
 func (CompositionEvent) isInput() {}
 
 // TouchDragEvent is a direct touch drag claimed by an element before touch
-// input becomes a tap, long press, or scrolling gesture (upstream
-// gestures::TouchDragEvent).
+// input becomes a tap, long press, or scrolling gesture (
+// gestures.TouchDragEvent).
 type TouchDragEvent struct {
 	// Phase is the phase of the touch drag.
 	Phase TouchPhase
@@ -270,7 +270,7 @@ type TouchDragEvent struct {
 }
 
 // LongPressEvent is a phased long-press gesture recognized from a touch
-// (upstream gestures::LongPressEvent).
+// (gestures.LongPressEvent).
 type LongPressEvent struct {
 	// Phase is the phase of the long press.
 	Phase TouchPhase
@@ -297,7 +297,7 @@ const (
 )
 
 // BackGestureEvent is a back-navigation gesture, such as the iOS swipe
-// from the leading screen edge (upstream gestures::BackGestureEvent).
+// from the leading screen edge (gestures.BackGestureEvent).
 type BackGestureEvent struct {
 	// Phase is the gesture phase.
 	Phase BackGesturePhase
@@ -448,7 +448,7 @@ type RequestFrameOptions struct {
 }
 
 // RenderImage is a CPU-rendered frame (RGBA8 premultiplied, BGRA byte
-// order is the renderer's choice; this port uses RGBA).
+// order is the renderer's choice; this implementation uses RGBA).
 type RenderImage = render.RenderImage
 
 // InputHandler is the IME/text-input contract.
@@ -464,7 +464,7 @@ type InputHandler interface {
 	TextLength() int
 }
 
-// ClipboardItem is clipboard content (upstream ClipboardItem: text plus
+// ClipboardItem is clipboard content (ClipboardItem: text plus
 // an optional image entry).
 type ClipboardItem struct {
 	Text string
@@ -476,7 +476,7 @@ type ClipboardItem struct {
 // HasImage reports whether the item carries bitmap content.
 func (i ClipboardItem) HasImage() bool { return i.Image != nil }
 
-// FileDialogOptions configures native file dialogs (upstream
+// FileDialogOptions configures native file dialogs (
 // PathPromptOptions).
 type FileDialogOptions struct {
 	// Files allows selecting files.
@@ -485,11 +485,11 @@ type FileDialogOptions struct {
 	Directories bool
 	// Multiple allows selecting more than one entry.
 	Multiple bool
-	// Prompt is the dialog title (upstream prompt).
+	// Prompt is the dialog title (prompt).
 	Prompt string
-	// FileName pre-fills the file name field of a save dialog (upstream
-	// passes the suggested name to IFileDialog::SetFileName /
-	// NSSavePanel::setNameFieldStringValue); ignored by open dialogs.
+	// FileName pre-fills the file name field of a save dialog (
+	// passes the suggested name to IFileDialog.SetFileName /
+	// NSSavePanel.setNameFieldStringValue); ignored by open dialogs.
 	FileName string
 }
 
@@ -560,12 +560,12 @@ type PlatformWindow interface {
 	ToggleMaximize()
 }
 
-// MouseCursorStyle selects a system cursor shape (upstream
-// CursorStyle; only the shapes the port currently routes are listed).
+// MouseCursorStyle selects a system cursor shape (
+// CursorStyle; only the shapes this implementation currently routes are listed).
 type MouseCursorStyle uint8
 
 const (
-	// CursorDefault is the standard arrow (upstream CursorStyle::Arrow).
+	// CursorDefault is the standard arrow (CursorStyle.Arrow).
 	CursorDefault MouseCursorStyle = 0
 	// CursorPointingHand is the link pointer.
 	CursorPointingHand MouseCursorStyle = 1
@@ -610,8 +610,8 @@ type WindowCallbacks struct {
 	OnAppearance func(color.WindowAppearance)
 	// OnImePositionRequest asks the app for the current caret position
 	// (logical pixels, window-relative) so the platform can place the
-	// IME candidate window; nil means the origin (upstream reads it
-	// via InputHandler::bounds_for_range).
+	// IME candidate window; nil means the origin (reads it
+	// via InputHandler.bounds_for_range).
 	OnImePositionRequest func() geometry.Point[geometry.Pixels]
 }
 
@@ -622,8 +622,8 @@ type Display struct {
 	ScaleFactor float32
 }
 
-// Notification is a system notification (upstream
-// platform::Notification: title + body).
+// Notification is a system notification (
+// platform.Notification: title + body).
 type Notification struct {
 	// Title is the notification heading.
 	Title string
@@ -650,24 +650,24 @@ type Platform interface {
 	ReadClipboard() (ClipboardItem, bool)
 	WriteClipboard(item ClipboardItem)
 	// PromptForPaths shows a native open dialog and returns the chosen
-	// paths (upstream prompt_for_paths). ok=false means cancelled or
+	// paths (prompt_for_paths). ok=false means cancelled or
 	// unavailable; the method must run on (or dispatch to) the main
 	// thread and block until the dialog closes.
 	PromptForPaths(options FileDialogOptions) ([]string, bool)
 	// PromptForPath shows a native save dialog and returns the chosen
-	// path (upstream prompt_for_new_path). ok=false means cancelled or
+	// path (prompt_for_new_path). ok=false means cancelled or
 	// unavailable.
 	PromptForPath(options FileDialogOptions) (string, bool)
-	// OpenURL opens a URL with the system browser / handler (upstream
+	// OpenURL opens a URL with the system browser / handler (
 	// open_url).
 	OpenURL(url string) error
-	// SendNotification shows a system notification (upstream notify).
+	// SendNotification shows a system notification (notify).
 	SendNotification(notification Notification) error
-	// CaptureDisplay captures a display's current pixels (upstream
+	// CaptureDisplay captures a display's current pixels (
 	// capture_display). displayID 0 is the primary display; ok=false
 	// means capture is unavailable.
 	CaptureDisplay(displayID uint32) (image.Image, bool)
-	// SetCursor applies a system cursor shape (upstream
+	// SetCursor applies a system cursor shape (
 	// set_cursor_style).
 	SetCursor(style MouseCursorStyle)
 	// DispatchOnMainThread requests that f run on the platform's UI loop.
@@ -679,6 +679,19 @@ type Platform interface {
 	Now() time.Time
 	// TextSystem returns the platform text system.
 	TextSystem() TextSystem
+}
+
+// EventLoopBackend is an optional capability of [Platform] implementations
+// that own a live UI event loop: DispatchOnMainThread queues callbacks and the
+// loop runs them asynchronously. The gpui
+// application layer uses it to install frame pacing for idle animations
+// (a vsync-driven frame source). Headless backends run dispatched
+// callbacks inline and are driven by their host, so they report false and
+// leave frame pacing to explicit Draw calls (tests, benchmarks, screenshots).
+type EventLoopBackend interface {
+	// RunsEventLoop reports whether the backend owns an asynchronous UI
+	// event loop.
+	RunsEventLoop() bool
 }
 
 // GestureTuningOptions mirrors the gestures package's tuning knobs without
@@ -704,13 +717,13 @@ type GestureTuningOptions struct {
 }
 
 // GestureTuning resolves the tuning registered for this process: the
-// backend's preference when provided, otherwise nil (GPUI defaults).
+// backend's preference when provided, otherwise nil (toolkit defaults).
 func GestureTuning() *GestureTuningOptions { return processGestureTuning }
 
 var processGestureTuning *GestureTuningOptions
 
 // SetGestureTuning registers platform-specific gesture feel constants
-// (upstream PlatformGestures::tuning); backends call it during startup.
+// (PlatformGestures.tuning); backends call it during startup.
 func SetGestureTuning(o *GestureTuningOptions) { processGestureTuning = o }
 
 // TextSystem is the shaping backend (see the text package for the

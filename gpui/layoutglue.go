@@ -7,7 +7,7 @@ import (
 )
 
 // LayoutStyleOf converts a gpui style.Style into a layout.Style, resolving
-// rem lengths and snapping to device pixels like upstream taffy.rs
+// rem lengths and snapping to device pixels
 // (round_to_device_pixel for sizes, round_stroke for borders).
 func LayoutStyleOf(st style.Style, remSize geometry.Pixels, scaleFactor float32) layout.Style {
 	out := layout.DefaultStyle()
@@ -19,7 +19,7 @@ func LayoutStyleOf(st style.Style, remSize geometry.Pixels, scaleFactor float32)
 	case style.DisplayNone:
 		out.Display = layout.DisplayNone
 	case style.DisplayGrid:
-		out.Display = layout.DisplayFlex // grid not ported
+		out.Display = layout.DisplayFlex // grid not implemented
 	}
 	if st.Position == style.PositionAbsolute {
 		out.Position = layout.PositionAbsolute
@@ -69,6 +69,16 @@ func LayoutStyleOf(st style.Style, remSize geometry.Pixels, scaleFactor float32)
 		Left:   strokeDim(st.BorderWidths.Left, remSize, scaleFactor),
 	}
 	out.FlexDirection = layout.FlexDirection(st.FlexDirection)
+	if st.Direction == style.LayoutDirectionRightToLeft {
+		// Approximate the reversed inline axis: a flex row flows from the
+		// right (the layout engine does not model reversed inline axes).
+		switch out.FlexDirection {
+		case layout.FlexRow:
+			out.FlexDirection = layout.FlexRowReverse
+		case layout.FlexRowReverse:
+			out.FlexDirection = layout.FlexRow
+		}
+	}
 	out.FlexWrap = layout.FlexWrap(st.FlexWrap)
 	out.FlexBasis = lengthDim(st.FlexBasis, remSize, scaleFactor)
 	out.FlexGrow = st.FlexGrow

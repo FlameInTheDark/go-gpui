@@ -50,7 +50,7 @@ func TestParseSVGAttributes(t *testing.T) {
 // the window origin).
 func TestParseSVGViewBoxTransform(t *testing.T) {
 	src := `<svg viewBox="0 0 16 16"><path d="M8 8" stroke="#ffffff" stroke-width="1"/></svg>`
-	bounds := geometry.BoundsPixels(100, 50, 32, 32) // origin (100,50), size 32x32
+	bounds := geometry.BoundsPixels(100, 50, 32, 32) // origin (100, 50), size 32x32
 	paints := parseSVG(src, bounds, gc.Black())
 	if len(paints) != 1 {
 		t.Fatalf("paints: %d, want 1", len(paints))
@@ -59,7 +59,7 @@ func TestParseSVGViewBoxTransform(t *testing.T) {
 	if !ok {
 		t.Fatalf("first segment is %T, want segMove", paints[0].segments[0])
 	}
-	// (8,8) scaled by 32/16=2 and translated to (100,50) -> (116,66).
+	// (8, 8) scaled by 32/16=2 and translated to (100, 50) -> (116, 66).
 	if mv.x != 116 || mv.y != 66 {
 		t.Errorf("move = (%v,%v), want (116,66)", mv.x, mv.y)
 	}

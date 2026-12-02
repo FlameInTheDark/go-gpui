@@ -61,7 +61,7 @@ func TestShellVTableNamesUnique(t *testing.T) {
 
 // TestShellVTableAnchors pins slot values cross-checkable against the
 // platform SDK independently of the derivation comment: the IUnknown triad,
-// IModalWindow::Show at 3 (IFileOpenDialog inherits it), and the two
+// IModalWindow.Show at 3 (IFileOpenDialog inherits it), and the two
 // open-dialog additions at the slots right after IFileDialog's last method.
 func TestShellVTableAnchors(t *testing.T) {
 	anchors := []struct {

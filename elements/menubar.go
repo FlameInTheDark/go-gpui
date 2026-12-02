@@ -9,10 +9,10 @@ import (
 	"github.com/FlameInTheDark/go-gpui/text"
 )
 
-// MenuBar renders the window's application menu (w.AppMenu(), installed
+// MenuBar renders the window's application menu (w.AppMenu, installed
 // with gpui.Window.SetAppMenu) as an in-app horizontal bar with dropdowns
-// — the Windows/Linux counterpart of upstream's native macOS menubar
-// (the upstream editor renders the same structure in its title bar).
+// — the Windows/Linux counterpart of the native macOS menubar
+// (the editor renders the same structure in its title bar).
 //
 // Interaction matches platform conventions: a click opens a dropdown and
 // keeps it open until dismissed (click-outside, Escape, or item
@@ -252,12 +252,12 @@ func (d *menuDropdown) RequestLayout(w *gpui.Window) {
 }
 
 // Prepaint implements Element. Deferred draws never prepaint in this
-// port (the deferred list is rebuilt during paint), so all listener and
+// implementation (the deferred list is rebuilt during paint), so all listener and
 // hitbox registration happens in Paint like the editor popovers.
 func (d *menuDropdown) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {}
 
 // registerDropdown installs the dismiss hitbox and keyboard navigation
-// (upstream key context "Menu").
+// (key context "Menu").
 func (d *menuDropdown) register(w *gpui.Window) {
 	gid := d.gid
 	// The dismiss hitbox covers the whole window below the bar: any press
@@ -277,7 +277,7 @@ func (d *menuDropdown) register(w *gpui.Window) {
 		})
 		w.Refresh()
 	})
-	// Keyboard: arrows / enter / escape (upstream key context "Menu").
+	// Keyboard: arrows / enter / escape (key context "Menu").
 	w.OnKeyEvent("down", "Menu", func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
 		e, ok := ev.(platform.KeyDownEvent)
 		if !ok || phase != gpui.BubblePhase {
@@ -363,7 +363,7 @@ func (d *menuDropdown) register(w *gpui.Window) {
 
 // Paint implements Element.
 func (d *menuDropdown) Paint(w *gpui.Window) {
-	// Deferred elements register listeners from paint (this port paints
+	// Deferred elements register listeners from paint (this implementation paints
 	// them without a prepaint pass).
 	d.register(w)
 	colors := w.DefaultColors()
@@ -471,7 +471,7 @@ func (d *menuDropdown) Paint(w *gpui.Window) {
 			fg = colors.Disabled.Hsla()
 		}
 		// The label shrinks to the room left by the keystroke hint
-		// (upstream ellipsize_middle when a menu is narrower than a
+		// (ellipsize_middle when a menu is narrower than a
 		// row's content).
 		label := it.Label
 		maxLabelW := row.Size.Width.AsF32() - rowInner

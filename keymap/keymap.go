@@ -116,16 +116,16 @@ type resolvedBinding struct {
 }
 
 // BindingsForInput resolves the bindings that should fire for the typed
-// input, plus whether input is pending (a prefix of some binding). This is a
-// faithful port of Keymap::resolve_bindings_for_input:
+// input, plus whether input is pending (a prefix of some binding). The
+// resolver works as follows:
 //
-//   - bindings are processed in reverse insertion order (later = stronger);
-//   - matches sort by predicate depth desc, then index desc;
-//   - a NoAction suppresses bindings from equal-or-weaker source tiers
-//     (meta >= the minimum NoAction meta seen so far in sorted order);
-//   - an Unbind removes later bindings with the same keystrokes + action;
-//   - pendings with index below the first match are superseded; NoAction or
-//     Unbind pendings remove their keystrokes from the pending set.
+// - bindings are processed in reverse insertion order (later = stronger);
+// - matches sort by predicate depth desc, then index desc;
+// - a NoAction suppresses bindings from equal-or-weaker source tiers
+// (meta >= the minimum NoAction meta seen so far in sorted order);
+// - an Unbind removes later bindings with the same keystrokes + action;
+// - pendings with index below the first match are superseded; NoAction or
+// Unbind pendings remove their keystrokes from the pending set.
 func (k *Keymap) BindingsForInput(input []Keystroke, contextStack []KeyContext) (matched []Binding, pending bool) {
 	type matchedEntry struct {
 		depth int
@@ -190,8 +190,8 @@ func (k *Keymap) BindingsForInput(input []Keystroke, contextStack []KeyContext) 
 	}
 
 	pendingSet := map[string]bool{}
-	// Rust iterates pending_bindings in reverse; we collected them in
-	// reverse index order already, so iterate forward to mirror .rev().
+	// pending_bindings are iterated in reverse; they were collected in
+	// reverse index order already, so iterate forward.
 	for i := len(pendings) - 1; i >= 0; i-- {
 		p := pendings[i]
 		if firstBindingIndex != -1 && firstBindingIndex > p.index {
@@ -333,7 +333,7 @@ func (k *Keymap) AllBindingsForInput(input []Keystroke) []Binding {
 }
 
 // BindingEnabled reports whether a binding's predicate is satisfied by the
-// context stack, returning the match depth (upstream exposes this via
+// context stack, returning the match depth (exposes this via
 // resolve_bindings internals).
 func (k *Keymap) BindingEnabled(b Binding, contextStack []KeyContext) (int, bool) {
 	return k.bindingEnabled(b, contextStack)

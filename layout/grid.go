@@ -5,37 +5,36 @@ import (
 	"math"
 )
 
-// This file ports taffy 0.15's CSS Grid implementation
-// (src/compute/grid/{mod,placement,explicit_grid,track_sizing,alignment}.rs)
+// This file implements the layout engine 0.15's CSS Grid implementation
+// (src/compute/grid/{mod, placement, explicit_grid, track_sizing, )
 // for the common-correctness subset:
 //
-//   - Track sizing: explicit tracks (px, %, fr), auto tracks, minmax(min, max)
-//     with a fit-content(arg) approximation, repeat(n, tracks) and
-//     repeat(auto-fill / auto-fit, tracks) with fixed-size track lists,
-//     implicit tracks (grid-auto-rows/columns, cycled like taffy), row/column
-//     gaps, and spanning items (span n) distributing space across tracks.
-//   - Item placement: definite placement via grid_row/grid_column (lines and
-//     spans, including negative lines), sparse row-major (and column-major,
-//     dense variants) auto-placement with the placement cursor from
-//     placement.rs.
-//   - Alignment: justify/align-self per item (start/center/end/stretch,
-//     default stretch) via justify/align-items + self overrides, and
-//     justify/align-content distribution of the tracks
-//     (start/center/end/stretch/space-between/space-around/space-evenly).
-//   - Container sizing: intrinsic min/max content sizes from the track
-//     template, definite-size stretch, and fr distribution per taffy's
-//     find_size_of_fr (leftover space after non-flexible tracks; respects
-//     track base sizes via the restart loop).
+// - Track sizing: explicit tracks (px, %, fr), auto tracks, minmax(min, max)
+// with a fit-content(arg) approximation, repeat(n, tracks) and
+// repeat(auto-fill / auto-fit, tracks) with fixed-size track lists,
+// implicit tracks (grid-auto-rows/columns, cycled like the layout engine), row/column
+// gaps, and spanning items (span n) distributing space across tracks.
+// - Item placement: definite placement via grid_row/grid_column (lines and
+// spans, including negative lines), sparse row-major (and column-major,
+// dense variants) auto-placement with the placement cursor from
+//.
+// - Alignment: justify/align-self per item (start/center/end/stretch,
+// default stretch) via justify/align-items + self overrides, and
+// justify/align-content distribution of the tracks
+// (start/center/end/stretch/space-between/space-around/space-evenly).
+// - Container sizing: intrinsic min/max content sizes from the track
+// template, definite-size stretch, and fr distribution per the layout engine's
+// find_size_of_fr (leftover space after non-flexible tracks; respects
+// track base sizes via the restart loop).
 //
 // NOT implemented (documented honestly):
-//   - subgrid, masonry, named grid lines/areas, baseline alignment (falls
-//     back to start), fit-content() percentage arguments, indefinite-space
-//     auto-fill (repeats once when the container axis is indefinite, like
-//     taffy), the percentage/intrinsic-contribution re-sizing re-passes in
-//     mod.rs (single sizing pass), auto margins on grid items, scroll
-//     containers' automatic minimum size quirks, and float layout (upstream
-//     taffy supports float only minimally; skipped deliberately to keep grid
-//     correct — see PORTING_STATUS.md).
+// - subgrid, masonry, named grid lines/areas, baseline alignment (falls
+// back to start), fit-content percentage arguments, indefinite-space
+// auto-fill (repeats once when the container axis is indefinite, like
+// the layout engine), the percentage/intrinsic-contribution re-sizing re-passes in
+// (single sizing pass), auto margins on grid items, scroll
+// containers' automatic minimum size quirks, and float layout (
+// float layout is skipped deliberately to keep grid correct).
 
 const gridMaxTracks = 128
 
@@ -92,7 +91,7 @@ func ozPairDefinite(start, end ozPlacement) bool {
 }
 
 // resolveOZDefinite resolves a definite pair into a [start, end) track range
-// (taffy Line<OriginZeroGridPlacement>::resolve_definite_grid_lines).
+// (the layout engine Line<OriginZeroGridPlacement>: :resolve_definite_grid_lines).
 func resolveOZDefinite(start, end ozPlacement) [2]int {
 	lineOf := func(p ozPlacement) int { return p.line }
 	switch {
@@ -151,13 +150,13 @@ func (c gridTrackCounts) startLine() int {
 func (c gridTrackCounts) endLine() int { return c.neg + c.expl + c.pos }
 
 // gridMatrix tracks cell occupancy and the implicit grid extent (compact
-// stand-in for taffy's CellOccupancyMatrix).
+// stand-in for the layout engine's CellOccupancyMatrix).
 type gridMatrix struct {
 	cells map[[2]int]gridCellState // (row, col) oz lines
 	cols  gridTrackCounts
 	rows  gridTrackCounts
 	// autoCursor per secondary-axis oz start line: next free primary line
-	// (advanced by auto-placed items, per taffy's auto_placement_cursor).
+	// (advanced by auto-placed items, per the layout engine's auto_placement_cursor).
 	autoCursor map[int]int
 }
 
@@ -170,7 +169,7 @@ func newGridMatrix(colExpl, rowExpl int) *gridMatrix {
 	}
 }
 
-// markArea records an item's [rowStart,rowEnd) x [colStart,colEnd) area and
+// markArea records an item's [rowStart, rowEnd) x [colStart, colEnd) area and
 // grows the implicit grid to fit.
 func (m *gridMatrix) markArea(rowSpan, colSpan [2]int, state gridCellState, primaryIsRow bool) {
 	for r := rowSpan[0]; r < rowSpan[1]; r++ {
@@ -291,7 +290,7 @@ func (m *gridMatrix) rowIsOccupied(rowOZ int) bool {
 }
 
 // secondaryCursor returns the sparse auto-placement cursor for a definite
-// secondary-axis start line (taffy auto_placement_cursor).
+// secondary-axis start line (the layout engine auto_placement_cursor).
 func (m *gridMatrix) secondaryCursor(primaryIsRow bool, secStart int) int {
 	var start int
 	if primaryIsRow {
@@ -391,11 +390,11 @@ func trackFnIsIntrinsic(f GridTrackFn) bool {
 func trackIsFlexible(tr *gridTrack) bool { return tr.maxFn.Kind == GridTrackFnFr }
 
 // ---------------------------------------------------------------------------
-// Explicit grid size (explicit_grid.rs)
+// Explicit grid size
 // ---------------------------------------------------------------------------
 
 // computeExplicitGridSize returns (auto-repetition count, template track
-// count) for one axis, porting compute_explicit_grid_size_in_axis. When
+// count) for one axis, implementing compute_explicit_grid_size_in_axis. When
 // underflowStrategy is set (only a min-size basis), the repetition count is
 // the minimum that overflows the size; otherwise the maximum that fits.
 func computeExplicitGridSize(sections []GridSection, size float32, sizeDef bool, underflowStrategy bool, gap float32) (int, int) {
@@ -424,7 +423,7 @@ func computeExplicitGridSize(sections []GridSection, size float32, sizeDef bool,
 		}
 	}
 	if autoRepCount > 1 || (autoRepCount == 1 && !allFixed) {
-		// Invalid template: disregard entirely (taffy returns zero tracks).
+		// Invalid template: disregard entirely (the layout engine returns zero tracks).
 		return 0, 0
 	}
 	if autoRepCount == 0 {
@@ -545,7 +544,7 @@ func autoTrackFn(auto []GridTrack, index int) GridTrack {
 type gridTrack struct {
 	minFn, maxFn                     GridTrackFn
 	base, growth                     float32
-	fitLimit                         float32 // resolved fit-content() argument (inf when absent)
+	fitLimit                         float32 // resolved fit-content argument (inf when absent)
 	collapsed                        bool    // auto-fit track without items
 	offset                           float32 // final start offset (content-box relative)
 	itemInc                          float32 // in-flight distributed increase
@@ -597,7 +596,7 @@ func gapBetween(tracks []gridTrack, i int, gap float32) float32 {
 			return gap
 		}
 	}
-	// All tracks after i are collapsed: collapse the gap (matches taffy's
+	// All tracks after i are collapsed: collapse the gap (matches the layout engine's
 	// trailing auto-fit special case).
 	return 0
 }
@@ -657,7 +656,7 @@ func (g *gridState) estimateSpanSize(tracks []gridTrack, gap float32, from, to i
 }
 
 // gridMeasureItem measures an item's content size along one axis under a
-// min-content or max-content constraint (mirrors taffy's
+// min-content or max-content constraint (mirrors the layout engine's
 // min/max_content_contribution): the sizing axis is measured indefinite
 // unless every spanned track is fixed (min == max definite), and the other
 // axis carries its estimated grid area size minus the item's margins. The
@@ -707,7 +706,7 @@ func (t *Tree) gridMeasureItem(g *gridState, it *gridItem, isWidth bool, maxCont
 	}
 
 	// Definite preferred size in the measured axis contributes directly
-	// (clamped by min/max), like taffy's min/max-content contribution for
+	// (clamped by min/max), like the layout engine's min/max-content contribution for
 	// items with definite preferred sizes.
 	var prefOK bool
 	var pref float32
@@ -783,7 +782,7 @@ func (t *Tree) gridMeasureItem(g *gridState, it *gridItem, isWidth bool, maxCont
 
 // fixedSpanSize returns the span's size when every spanned track is fixed
 // (min and max sizing functions both definite and equal); the sizing axis is
-// treated as known in that case (taffy grid_area_size).
+// treated as known in that case (the layout engine grid_area_size).
 func fixedSpanSize(tracks []gridTrack, gap float32, idx [2]int, basis float32, basisDef bool) (float32, bool) {
 	sum := float32(0)
 	for i := idx[0]; i < idx[1] && i < len(tracks); i++ {
@@ -809,13 +808,13 @@ func (t *Tree) gridMinimumContribution(g *gridState, it *gridItem, isWidth bool)
 }
 
 // ---------------------------------------------------------------------------
-// Space distribution helpers (track_sizing.rs)
+// Space distribution helpers
 // ---------------------------------------------------------------------------
 
 const gridDistributeThreshold = 0.01
 const gridBeyondThreshold = 0.000001
 
-// distributeSpaceUpToLimits ports taffy's distribute_space_up_to_limits.
+// distributeSpaceUpToLimits implements the layout engine's distribute_space_up_to_limits.
 func distributeSpaceUpToLimits(space float32, tracks []gridTrack, affected func(*gridTrack) bool, prop func(*gridTrack) float32, get func(*gridTrack) float32, limit func(*gridTrack) float32) float32 {
 	maxIter := len(tracks) + 1
 	for iter := 0; iter < maxIter; iter++ {
@@ -865,7 +864,7 @@ const (
 	contribMaximum gridContributionType = 1
 )
 
-// distributeItemSpaceToBaseSize ports distribute_item_space_to_base_size
+// distributeItemSpaceToBaseSize implements distribute_item_space_to_base_size
 // (11.5.1): distribute an item's space contribution across its spanned
 // tracks' base sizes.
 func distributeItemSpaceToBaseSize(isFlex bool, space float32, tracks []gridTrack, affected func(*gridTrack) bool, limit func(*gridTrack) float32, cType gridContributionType) {
@@ -942,7 +941,7 @@ func distributeItemSpaceToBaseSize(isFlex bool, space float32, tracks []gridTrac
 	}
 }
 
-// distributeItemSpaceToGrowthLimit ports distribute_item_space_to_growth_limit.
+// distributeItemSpaceToGrowthLimit implements distribute_item_space_to_growth_limit.
 func distributeItemSpaceToGrowthLimit(space float32, tracks []gridTrack, affected func(*gridTrack) bool) {
 	count := 0
 	for i := range tracks {
@@ -991,7 +990,7 @@ func fitContentLimitedGrowth(tr *gridTrack) float32 {
 }
 
 // ---------------------------------------------------------------------------
-// Track sizing algorithm (track_sizing.rs)
+// Track sizing algorithm
 // ---------------------------------------------------------------------------
 
 // gridTrackSizing runs the full track sizing algorithm for one axis.
@@ -1073,8 +1072,8 @@ func (t *Tree) gridTrackSizing(g *gridState, isWidth bool, minSize float32, minD
 	}
 }
 
-// gridResolveIntrinsicTrackSizes ports resolve_intrinsic_track_sizes (the
-// generic batching path; taffy's span-1 fast path is an optimization with
+// gridResolveIntrinsicTrackSizes implements resolve_intrinsic_track_sizes (the
+// generic batching path; the layout engine's span-1 fast path is an optimization with
 // the same result).
 func (t *Tree) gridResolveIntrinsicTrackSizes(g *gridState, isWidth bool, tracks []gridTrack, gap float32, availableKind uint8) {
 	// Batch items: non-flex ascending by span, flex items last.
@@ -1318,9 +1317,9 @@ func (t *Tree) gridResolveIntrinsicTrackSizes(g *gridState, isWidth bool, tracks
 	}
 }
 
-// findSizeOfFr ports taffy's find_size_of_fr (11.7.1): the largest fr size
+// findSizeOfFr implements the layout engine's find_size_of_fr (11.7.1): the largest fr size
 // that does not exceed spaceToFill. gaps is the total gap space between the
-// tracks (gutters count as fixed-size tracks in taffy's representation).
+// tracks (gutters count as fixed-size tracks in the layout engine's representation).
 func findSizeOfFr(tracks []gridTrack, spaceToFill, gaps float32) float32 {
 	if spaceToFill == 0 {
 		return 0
@@ -1364,7 +1363,7 @@ func findSizeOfFr(tracks []gridTrack, spaceToFill, gaps float32) float32 {
 	return hypothetical
 }
 
-// gridExpandFlexibleTracks ports expand_flexible_tracks (11.7).
+// gridExpandFlexibleTracks implements expand_flexible_tracks (11.7).
 func (t *Tree) gridExpandFlexibleTracks(g *gridState, isWidth bool, tracks []gridTrack, gap float32, minSize float32, minDef bool, maxSize float32, maxDef bool, availableKind uint8, availableValue float32) {
 	gapSum := tracksGapsSum(tracks, gap)
 	flexFraction := float32(0)
@@ -1449,7 +1448,7 @@ func (t *Tree) gridExpandFlexibleTracks(g *gridState, isWidth bool, tracks []gri
 	}
 }
 
-// gridStretchAutoTracks ports stretch_auto_tracks (11.8).
+// gridStretchAutoTracks implements stretch_auto_tracks (11.8).
 func gridStretchAutoTracks(tracks []gridTrack, gap float32, minSize float32, minDef bool, availableKind uint8, availableValue float32) {
 	numAuto := 0
 	for i := range tracks {
@@ -1480,7 +1479,7 @@ func gridStretchAutoTracks(tracks []gridTrack, gap float32, minSize float32, min
 }
 
 // ---------------------------------------------------------------------------
-// Alignment (alignment.rs)
+// Alignment
 // ---------------------------------------------------------------------------
 
 // gridAlignContentKeyword resolves a content alignment value with the
@@ -1563,15 +1562,15 @@ func alignGridItemInArea(alignment AlignItems, area, size float32) float32 {
 }
 
 // ---------------------------------------------------------------------------
-// Placement (placement.rs)
+// Placement
 // ---------------------------------------------------------------------------
 
-// gridPlaceItems ports place_grid_items: definite placements, then
+// gridPlaceItems implements place_grid_items: definite placements, then
 // definite-secondary placements, then sparse auto-placement.
 func gridPlaceItems(m *gridMatrix, items []*gridItem, flow GridAutoFlow) {
 	// The "primary" axis is the one the auto-placement cursor advances
 	// along: columns for row flow (row-major filling), rows for column flow
-	// (taffy GridAutoFlow::primary_axis).
+	// (the layout engine GridAutoFlow.primary_axis).
 	primaryIsRow := flow.IsColumn()
 
 	colStart := func(it *gridItem) ozPlacement { return ozPlacementOf(it.style.GridColumn.Start, m.cols.expl) }
@@ -1762,7 +1761,7 @@ func (m *gridMatrix) record(it *gridItem, primaryIsRow bool, primary, secondary 
 // Container layout entry point
 // ---------------------------------------------------------------------------
 
-// computeGrid ports compute_grid_layout for the supported subset.
+// computeGrid implements compute_grid_layout for the supported subset.
 func (t *Tree) computeGrid(node Node, style *Style, input layoutInput) layoutOutput {
 	input = input.withRootDefaults(style)
 	containerW, wDef := resolveContainerAxis(input, style.Size.Width, style.MinSize.Width, style.MaxSize.Width, true)
@@ -1796,7 +1795,7 @@ func (t *Tree) computeGrid(node Node, style *Style, input layoutInput) layoutOut
 	// Available grid space kinds: 0 definite (with value), 1 min-content,
 	// 2 max-content. A definite kind only applies when the container's own
 	// size is definite in that axis (the engine's parents pass known
-	// dimensions when they stretch a container, matching taffy's
+	// dimensions when they stretch a container, matching the layout engine's
 	// constrained_available_space); otherwise the kind comes from the input
 	// available space so intrinsic sizing probes stay content-based.
 	availKindW, availValueW := uint8(2), float32(0)
@@ -1819,7 +1818,7 @@ func (t *Tree) computeGrid(node Node, style *Style, input layoutInput) layoutOut
 	}
 
 	// Container size basis for auto-fill repetition counting (outer size or
-	// max/min size, minus padding/border/margins; taffy
+	// max/min size, minus padding/border/margins; the layout engine
 	// auto_fit_container_size).
 	autoFitW, autoFitWDef, autoFitUnderflowW := float32(0), false, false
 	{

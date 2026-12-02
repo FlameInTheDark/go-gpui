@@ -446,6 +446,10 @@ func (p *Platform) runDispatch() {
 // Now returns the wall clock.
 func (p *Platform) Now() time.Time { return time.Now() }
 
+// RunsEventLoop reports that the Wayland Run loop delivers dispatched
+// callbacks asynchronously (platform.EventLoopBackend).
+func (p *Platform) RunsEventLoop() bool { return true }
+
 // TextSystem builds the system text system.
 func (p *Platform) TextSystem() platform.TextSystem {
 	if p.textSys == nil {
@@ -706,7 +710,7 @@ func (p *Platform) keyboardEvent(ev *event) {
 	switch ev.opcode {
 	case 0: // keymap(format, fd, size)
 		// Full xkbcommon keymap parsing is out of scope for the pure-Go
-		// port; the fd is drained and closed, and key events use the
+		// implementation; the fd is drained and closed, and key events use the
 		// built-in evdev mapping (see keycodeToKey).
 		fd := p.conn.popFD()
 		if fd >= 0 {
@@ -752,25 +756,25 @@ var _ = binary.LittleEndian
 var _ = unsafe.Sizeof(0)
 
 // ---------------------------------------------------------------------------
-// Facilities not wired on Wayland yet (upstream uses the XDG desktop
+// Facilities not wired on Wayland yet (uses the XDG desktop
 // portal for dialogs; cursor-shape-v1 for cursors).
 // ---------------------------------------------------------------------------
 
-// PromptForPaths is not implemented on Wayland: always fails (upstream
+// PromptForPaths is not implemented on Wayland: always fails (
 // prompt_for_paths goes through the XDG portal).
 func (p *Platform) PromptForPaths(options platform.FileDialogOptions) ([]string, bool) {
 	return nil, false
 }
 
-// PromptForPath is not implemented on Wayland (upstream prompt_for_new_path).
+// PromptForPath is not implemented on Wayland (prompt_for_new_path).
 func (p *Platform) PromptForPath(options platform.FileDialogOptions) (string, bool) {
 	return "", false
 }
 
-// OpenURL is not implemented on Wayland (upstream open_url via portal).
+// OpenURL is not implemented on Wayland (open_url via portal).
 func (p *Platform) OpenURL(url string) error { return nil }
 
-// SendNotification is not implemented on Wayland (upstream notify via portal).
+// SendNotification is not implemented on Wayland (notify via portal).
 func (p *Platform) SendNotification(notification platform.Notification) error { return nil }
 
 // CaptureDisplay is not implemented on Wayland.

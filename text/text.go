@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/FlameInTheDark/go-gpui/font"
 	"github.com/FlameInTheDark/go-gpui/geometry"
@@ -17,7 +18,7 @@ import (
 // FontID identifies a loaded font face (index into the system's list).
 type FontID int
 
-// FontMetrics mirrors gpui's FontMetrics (em-relative floats).
+// FontMetrics holds em-relative font metrics as floats.
 type FontMetrics struct {
 	UnitsPerEm         uint16
 	Ascent             float32
@@ -60,7 +61,7 @@ type loadedFont struct {
 }
 
 // System is the text system: font registry + shaper. It implements the
-// shaping side of gpui's PlatformTextSystem contract.
+// text-shaping contract used by the window layer.
 type System struct {
 	mu      sync.Mutex
 	faces   []*loadedFont
@@ -71,8 +72,11 @@ type System struct {
 	// (text, fontSize, font runs), and UI frames re-layout the same strings
 	// every redraw (an editor re-shapes all visible lines twice per frame);
 	// without this cache each action re-runs GSUB/GPOS over every glyph.
-	layoutCache   map[string]*LineLayout
+	layoutCache   map[layoutKey]*LineLayout
 	layoutCacheMU sync.RWMutex
+	// layoutHits/layoutMisses count cache lookups (diagnostics; atomic).
+	layoutHits   atomic.Int64
+	layoutMisses atomic.Int64
 	// wrapCache memoizes wrap boundaries per (shaped layout, wrap width,
 	// max-lines). Computing boundaries is quadratic in line length with two
 	// map builds per call; a wrapped frame recomputes the identical result
@@ -86,7 +90,7 @@ type System struct {
 	// every loaded face's cmap).
 	fallbackCache map[fallbackKey]FontID
 
-	// fallback stack used when a family is missing (upstream order).
+	// fallback stack used when a family is missing (order).
 	fallbackStack []string
 	// stack used when a monospace family is missing (generic "Monospace",
 	// Plex Mono, etc.).
@@ -105,6 +109,7 @@ const layoutCacheLimit = 8192
 type fontCacheKey struct {
 	family    string
 	weight    font.FontWeight
+	width     font.FontWidth
 	style     font.FontStyle
 	features  string
 	fallbacks string
@@ -115,7 +120,7 @@ func NewSystem() *System {
 	return &System{
 		byKey:         map[fontCacheKey]FontID{},
 		metrics:       map[FontID]FontMetrics{},
-		layoutCache:   map[string]*LineLayout{},
+		layoutCache:   map[layoutKey]*LineLayout{},
 		wrapCache:     map[wrapCacheKey]WrapResult{},
 		fallbackCache: map[fallbackKey]FontID{},
 		fallbackStack: []string{
@@ -184,7 +189,7 @@ func homeDir() string {
 	return h
 }
 
-// AddFonts parses and registers in-memory font data (gpui's add_fonts).
+// AddFonts parses and registers in-memory font data.
 // Data fonts are parsed eagerly: the bytes are already resident.
 func (s *System) AddFonts(fontData [][]byte) error {
 	for _, data := range fontData {
@@ -253,7 +258,7 @@ func (s *System) registerLocked(path string, meta fontMeta) {
 	s.faces = append(s.faces, lf)
 }
 
-// LoadDir registers every probed .ttf/.otf file under dir (metadata
+// LoadDir registers every probed.ttf/.otf file under dir (metadata
 // only; files are read lazily on first use, exactly like the system
 // registry). Per-file errors are skipped.
 func (s *System) LoadDir(dir string) error {
@@ -332,7 +337,7 @@ func (lf *loadedFont) materializeLocked() {
 func (s *System) FontID(f font.Font) (FontID, bool) {
 	family := font.SystemFamilyFor(f.Family)
 	key := fontCacheKey{
-		family: family, weight: f.Weight, style: f.Style,
+		family: family, weight: f.Weight, width: f.Width, style: f.Style,
 	}
 	if len(f.Features.List()) > 0 {
 		for _, feat := range f.Features.List() {
@@ -440,14 +445,14 @@ func (s *System) LineHeight(id FontID, size geometry.Pixels) geometry.Pixels {
 	return geometry.Px((m.Ascent - m.Descent + m.LineGap) * size.AsF32())
 }
 
-// BaselineOffset is gpui's (line_height - ascent - descent)/2 + ascent.
+// BaselineOffset is (line_height - ascent - descent)/2 + ascent.
 func (s *System) BaselineOffset(id FontID, fontSize, lineHeight geometry.Pixels) geometry.Pixels {
 	ascent := s.Ascent(id, fontSize)
 	descent := s.Descent(id, fontSize)
 	return geometry.Px((lineHeight.AsF32()-ascent.AsF32()-descent.AsF32())/2 + ascent.AsF32())
 }
 
-// UnderlineYOffset is gpui's (line_height-ascent-descent)/2 + ascent +
+// UnderlineYOffset is (line_height-ascent-descent)/2 + ascent +
 // descent*0.618.
 func UnderlineYOffset(lineHeight, ascent, descent geometry.Pixels) geometry.Pixels {
 	return geometry.Px((lineHeight.AsF32()-ascent.AsF32()-descent.AsF32())/2 + ascent.AsF32() + descent.AsF32()*0.618)

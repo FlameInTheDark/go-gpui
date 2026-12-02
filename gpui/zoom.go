@@ -1,15 +1,17 @@
 package gpui
 
-// Window zoom (upstream Window::zoom / set_zoom + the upstream editor's zoom actions):
-// the zoom multiplies the platform scale factor, so every rem, pixel
-// scale and rasterization follows it (upstream keeps zoom in
-// scale_factor()).
+import "github.com/FlameInTheDark/go-gpui/geometry"
 
-// ZoomStep is the multiplicative step of ZoomIn/ZoomOut (the upstream editor's 1.1 zoom
+// Window zoom (Window.zoom / set_zoom + the editor's zoom actions):
+// the zoom multiplies the platform scale factor, so every rem, pixel
+// scale and rasterization follows it (keeps zoom in
+// scale_factor).
+
+// ZoomStep is the multiplicative step of ZoomIn/ZoomOut (the editor's 1.1 zoom
 // factor).
 const ZoomStep float32 = 1.1
 
-// MinZoom / MaxZoom bound the zoom factor (the upstream editor's limits).
+// MinZoom / MaxZoom bound the zoom factor (the editor's limits).
 const (
 	MinZoom float32 = 0.5
 	MaxZoom float32 = 3.0
@@ -31,18 +33,28 @@ func (w *Window) SetZoom(z float32) {
 	if z == w.zoom {
 		return
 	}
+	old := w.zoom
 	w.zoom = z
+	// Keep the pointer over the same physical spot: the tracked position is
+	// stored in zoomed logical points, so rescale it with the factor change.
+	if old > 0 && z > 0 && old != z {
+		f := old / z
+		w.mousePosition = geometry.Point[geometry.Pixels]{
+			X: geometry.Px(w.mousePosition.X.AsF32() * f),
+			Y: geometry.Px(w.mousePosition.Y.AsF32() * f),
+		}
+	}
 	w.dirty = true
 	if w.drawPhase == PhaseNone {
 		w.ScheduleFrame()
 	}
 }
 
-// ZoomIn zooms one step in (ctrl+= in the upstream editor).
+// ZoomIn zooms one step in (ctrl+= in the editor).
 func (w *Window) ZoomIn() { w.SetZoom(w.zoom * ZoomStep) }
 
-// ZoomOut zooms one step out (ctrl+- in the upstream editor).
+// ZoomOut zooms one step out (ctrl+- in the editor).
 func (w *Window) ZoomOut() { w.SetZoom(w.zoom / ZoomStep) }
 
-// ZoomReset restores the default zoom (ctrl+0 in the upstream editor).
+// ZoomReset restores the default zoom (ctrl+0 in the editor).
 func (w *Window) ZoomReset() { w.SetZoom(1) }

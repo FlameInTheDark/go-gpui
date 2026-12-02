@@ -61,8 +61,8 @@ func TestTextWithWidthConstrainsPaintBounds(t *testing.T) {
 }
 
 // TestTextWrappedRowIndent verifies the indent adjustment: continuation
-// rows align under the first row's leading whitespace (upstream
-// IndentAdjustment::SameIndent), so a wrapped row starting with non-space
+// rows align under the first row's leading whitespace (
+// IndentAdjustment.SameIndent), so a wrapped row starting with non-space
 // glyphs is shifted right by the indent width.
 func TestTextWrappedRowIndent(t *testing.T) {
 	var txt *Text

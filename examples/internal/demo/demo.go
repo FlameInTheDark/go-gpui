@@ -7,10 +7,10 @@
 //
 // Flags (shared by all examples):
 //
-//	--headless        render to PNGs and exit instead of opening a window
-//	--out DIR         output directory for --headless PNGs (default ".")
-//	--timeout DURATION  quit the interactive window after this duration
-//	                   (0 = run until the window is closed)
+//	--headless render to PNGs and exit instead of opening a window
+//	--out DIR output directory for --headless PNGs (default ".")
+//	--timeout DURATION quit the interactive window after this duration
+//	 (0 = run until the window is closed)
 package demo
 
 import (
@@ -122,7 +122,7 @@ func Start[T any](cfg Config, buildView func(w *gpui.Window, cx *app.Context[T])
 	}
 	a.Handle = handle
 	// Hover cursor plumbing: resolved hover cursor requests go to the
-	// platform's system cursor (upstream Window::reset_cursor_style →
+	// platform's system cursor (Window.reset_cursor_style →
 	// platform.set_cursor_style).
 	handle.Window.SetCursorApplier(plat.SetCursor)
 	if *debugOverlay {

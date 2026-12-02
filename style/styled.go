@@ -6,8 +6,8 @@ import (
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
 
-// This file implements the Styled builder API: the Go equivalent of gpui's
-// Styled trait. All methods mutate the refinement in place and return it for
+// This file implements the Styled builder API: Go methods for every style
+// property. All methods mutate the refinement in place and return it for
 // chaining. The numeric Tailwind-style scale methods (W_8, P_2, Gap_4, ...)
 // are generated into styled_gen.go by cmd/genstyles.
 
@@ -421,38 +421,57 @@ func (r *StyleRefinement) setCornerRadius(field func(*CornersAbsoluteRefinement)
 	return r
 }
 
+// cornerBlock returns the corner refinement and a block of n radii that can
+// be referenced by its elements. The per-corner setters each allocated a
+// separate length (and the setters took a closure, one more allocation per
+// corner); radius calls run hundreds of times per frame, so the corners of
+// one call now share a single backing allocation.
+func (r *StyleRefinement) cornerBlock(n int, l geometry.AbsoluteLength) (*CornersAbsoluteRefinement, []geometry.AbsoluteLength) {
+	if r.CornerRadii == nil {
+		r.CornerRadii = &CornersAbsoluteRefinement{}
+	}
+	radii := make([]geometry.AbsoluteLength, n)
+	for i := range radii {
+		radii[i] = l
+	}
+	return r.CornerRadii, radii
+}
+
 // Rounded sets the corner radius on all four corners (CSS border-radius).
 // Radii larger than half the shorter side are clamped at paint time. Rounded_*
 // scale methods set the Tailwind radii.
 func (r *StyleRefinement) Rounded(l geometry.AbsoluteLength) *StyleRefinement {
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopLeft }, l)
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopRight }, l)
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomRight }, l)
-	return r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomLeft }, l)
+	c, radii := r.cornerBlock(4, l)
+	c.TopLeft, c.TopRight, c.BottomRight, c.BottomLeft = &radii[0], &radii[1], &radii[2], &radii[3]
+	return r
 }
 
 // RoundedT sets the top-left and top-right corner radii.
 func (r *StyleRefinement) RoundedT(l geometry.AbsoluteLength) *StyleRefinement {
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopLeft }, l)
-	return r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopRight }, l)
+	c, radii := r.cornerBlock(2, l)
+	c.TopLeft, c.TopRight = &radii[0], &radii[1]
+	return r
 }
 
 // RoundedB sets the bottom-left and bottom-right corner radii.
 func (r *StyleRefinement) RoundedB(l geometry.AbsoluteLength) *StyleRefinement {
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomLeft }, l)
-	return r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomRight }, l)
+	c, radii := r.cornerBlock(2, l)
+	c.BottomLeft, c.BottomRight = &radii[0], &radii[1]
+	return r
 }
 
 // RoundedL sets the top-left and bottom-left corner radii.
 func (r *StyleRefinement) RoundedL(l geometry.AbsoluteLength) *StyleRefinement {
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopLeft }, l)
-	return r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomLeft }, l)
+	c, radii := r.cornerBlock(2, l)
+	c.TopLeft, c.BottomLeft = &radii[0], &radii[1]
+	return r
 }
 
 // RoundedR sets the top-right and bottom-right corner radii.
 func (r *StyleRefinement) RoundedR(l geometry.AbsoluteLength) *StyleRefinement {
-	r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.TopRight }, l)
-	return r.setCornerRadius(func(c *CornersAbsoluteRefinement) **geometry.AbsoluteLength { return &c.BottomRight }, l)
+	c, radii := r.cornerBlock(2, l)
+	c.TopRight, c.BottomRight = &radii[0], &radii[1]
+	return r
 }
 
 // RoundedTL sets the top-left corner radius.
@@ -999,6 +1018,58 @@ func (r *StyleRefinement) FontFeatures(features font.FontFeatures) *StyleRefinem
 	return r
 }
 
+// FontWidth sets the font width percentage (CSS font-stretch); 100 is
+// normal. The Width* constants in the font package provide the standard
+// steps.
+func (r *StyleRefinement) FontWidth(w font.FontWidth) *StyleRefinement {
+	r.text().FontWidth = &w
+	return r
+}
+
+// LetterSpacing adds extra advance between characters in logical pixels
+// (CSS letter-spacing); negative values tighten.
+func (r *StyleRefinement) LetterSpacing(pixels geometry.Pixels) *StyleRefinement {
+	p := pixels
+	r.text().LetterSpacing = &p
+	return r
+}
+
+// ClearLetterSpacing removes inherited letter spacing.
+func (r *StyleRefinement) ClearLetterSpacing() *StyleRefinement {
+	r.text().ClearLetterSpacing = true
+	return r
+}
+
+// TextTransform sets the case transformation applied at layout time (CSS
+// text-transform).
+func (r *StyleRefinement) TextTransform(t TextTransform) *StyleRefinement {
+	tt := t
+	r.text().TextTransform = &tt
+	return r
+}
+
+// Uppercase transforms text to uppercase (CSS text-transform: uppercase).
+func (r *StyleRefinement) Uppercase() *StyleRefinement {
+	return r.TextTransform(TextTransformUppercase)
+}
+
+// Lowercase transforms text to lowercase (CSS text-transform: lowercase).
+func (r *StyleRefinement) Lowercase() *StyleRefinement {
+	return r.TextTransform(TextTransformLowercase)
+}
+
+// Capitalize uppercases the first letter of each word (CSS
+// text-transform: capitalize).
+func (r *StyleRefinement) Capitalize() *StyleRefinement {
+	return r.TextTransform(TextTransformCapitalize)
+}
+
+// NoTextTransform removes any inherited text transformation (CSS
+// text-transform: none).
+func (r *StyleRefinement) NoTextTransform() *StyleRefinement {
+	return r.TextTransform(TextTransformNone)
+}
+
 // Font sets family, features, weight, style and fallbacks from the font
 // descriptor f in one call.
 func (r *StyleRefinement) Font(f font.Font) *StyleRefinement {
@@ -1006,6 +1077,11 @@ func (r *StyleRefinement) Font(f font.Font) *StyleRefinement {
 	t.FontFamily = &f.Family
 	t.FontFeatures = &f.Features
 	t.FontWeight = &f.Weight
+	fw := f.Width
+	if fw <= 0 {
+		fw = font.WidthNormal
+	}
+	t.FontWidth = &fw
 	fs := f.Style
 	t.FontStyle = &fs
 	if f.Fallbacks != nil {
@@ -1335,4 +1411,161 @@ func (r *StyleRefinement) gridLocation() *geometry.GridLocation {
 		r.GridLocation = &geometry.GridLocation{}
 	}
 	return r.GridLocation
+}
+
+// ---------------------------------------------------------------------------
+// Direction / bidi / vertical alignment / effects
+// ---------------------------------------------------------------------------
+
+// Direction sets the authored inline direction (direction).
+func (r *StyleRefinement) SetDirection(d LayoutDirection) *StyleRefinement {
+	r.Direction = &d
+	return r
+}
+
+// LTR forces left-to-right direction for this element and its descendants.
+func (r *StyleRefinement) LTR() *StyleRefinement { return r.SetDirection(LayoutDirectionLeftToRight) }
+
+// RTL forces right-to-left direction for this element and its descendants.
+func (r *StyleRefinement) RTL() *StyleRefinement { return r.SetDirection(LayoutDirectionRightToLeft) }
+
+// DirectionAuto derives direction from the first strong character.
+func (r *StyleRefinement) DirectionAuto() *StyleRefinement {
+	return r.SetDirection(LayoutDirectionAuto)
+}
+
+// UnicodeBidi sets bidi formatting participation (unicode_bidi).
+func (r *StyleRefinement) SetUnicodeBidi(u UnicodeBidi) *StyleRefinement {
+	r.UnicodeBidi = &u
+	return r
+}
+
+// VerticalAlign sets inline vertical alignment.
+func (r *StyleRefinement) SetVerticalAlign(a VerticalAlign) *StyleRefinement {
+	r.VerticalAlign = &a
+	return r
+}
+
+// AlignBaseline aligns the inline box with the surrounding text baseline.
+func (r *StyleRefinement) AlignBaseline() *StyleRefinement {
+	return r.SetVerticalAlign(VerticalAlignBaseline)
+}
+
+// AlignMiddle aligns the inline box midpoint with the parent baseline.
+func (r *StyleRefinement) AlignMiddle() *StyleRefinement {
+	return r.SetVerticalAlign(VerticalAlignMiddle)
+}
+
+// AlignTop aligns the inline box with the top of its line.
+func (r *StyleRefinement) AlignTop() *StyleRefinement { return r.SetVerticalAlign(VerticalAlignTop) }
+
+// AlignBottom aligns the inline box with the bottom of its line.
+func (r *StyleRefinement) AlignBottom() *StyleRefinement {
+	return r.SetVerticalAlign(VerticalAlignBottom)
+}
+
+func (r *StyleRefinement) setOverflowFade(field func(*EdgesAbsoluteRefinement) **geometry.AbsoluteLength, l geometry.AbsoluteLength) *StyleRefinement {
+	if r.OverflowFade == nil {
+		r.OverflowFade = &EdgesAbsoluteRefinement{}
+	}
+	p := field(r.OverflowFade)
+	*p = &l
+	return r
+}
+
+// OverflowFadeAll fades clipped content on every edge.
+func (r *StyleRefinement) OverflowFadeAll(l geometry.AbsoluteLength) *StyleRefinement {
+	r.OverflowFadeTop(l)
+	r.OverflowFadeRight(l)
+	r.OverflowFadeBottom(l)
+	return r.OverflowFadeLeft(l)
+}
+
+// OverflowFadeX fades clipped content on the left and right edges.
+func (r *StyleRefinement) OverflowFadeX(l geometry.AbsoluteLength) *StyleRefinement {
+	r.OverflowFadeLeft(l)
+	return r.OverflowFadeRight(l)
+}
+
+// OverflowFadeY fades clipped content on the top and bottom edges.
+func (r *StyleRefinement) OverflowFadeY(l geometry.AbsoluteLength) *StyleRefinement {
+	r.OverflowFadeTop(l)
+	return r.OverflowFadeBottom(l)
+}
+
+// OverflowFadeTop fades clipped content at the top edge.
+func (r *StyleRefinement) OverflowFadeTop(l geometry.AbsoluteLength) *StyleRefinement {
+	return r.setOverflowFade(func(e *EdgesAbsoluteRefinement) **geometry.AbsoluteLength { return &e.Top }, l)
+}
+
+// OverflowFadeRight fades clipped content at the right edge.
+func (r *StyleRefinement) OverflowFadeRight(l geometry.AbsoluteLength) *StyleRefinement {
+	return r.setOverflowFade(func(e *EdgesAbsoluteRefinement) **geometry.AbsoluteLength { return &e.Right }, l)
+}
+
+// OverflowFadeBottom fades clipped content at the bottom edge.
+func (r *StyleRefinement) OverflowFadeBottom(l geometry.AbsoluteLength) *StyleRefinement {
+	return r.setOverflowFade(func(e *EdgesAbsoluteRefinement) **geometry.AbsoluteLength { return &e.Bottom }, l)
+}
+
+// OverflowFadeLeft fades clipped content at the left edge.
+func (r *StyleRefinement) OverflowFadeLeft(l geometry.AbsoluteLength) *StyleRefinement {
+	return r.setOverflowFade(func(e *EdgesAbsoluteRefinement) **geometry.AbsoluteLength { return &e.Left }, l)
+}
+
+// BorderDashedLength sets the dash length as a multiple of the border width.
+func (r *StyleRefinement) SetBorderDashedLength(v float32) *StyleRefinement {
+	r.BorderDashedLength = &v
+	return r
+}
+
+// BorderDashedGap sets the gap between dashes as a multiple of the border
+// width.
+func (r *StyleRefinement) SetBorderDashedGap(v float32) *StyleRefinement {
+	r.BorderDashedGap = &v
+	return r
+}
+
+// CornerSmoothing sets the rounded-corner curvature (0 circular, 1 maximum
+// smoothing).
+func (r *StyleRefinement) SetCornerSmoothing(v float32) *StyleRefinement {
+	r.CornerSmoothing = &v
+	return r
+}
+
+// Ring paints a solid ring outside the element with the current text color.
+func (r *StyleRefinement) SetRing(width geometry.Pixels) *StyleRefinement {
+	r.Ring = &RingStyle{Width: width}
+	return r
+}
+
+// RingColor paints a solid ring outside the element in an explicit color.
+func (r *StyleRefinement) SetRingColor(width geometry.Pixels, color gc.Hsla) *StyleRefinement {
+	r.Ring = &RingStyle{Width: width, Color: &color}
+	return r
+}
+
+// InsetRing paints a solid ring inside the element with the current text
+// color.
+func (r *StyleRefinement) SetInsetRing(width geometry.Pixels) *StyleRefinement {
+	r.InsetRing = &RingStyle{Width: width}
+	return r
+}
+
+// InsetRingColor paints a solid ring inside the element in an explicit color.
+func (r *StyleRefinement) SetInsetRingColor(width geometry.Pixels, color gc.Hsla) *StyleRefinement {
+	r.InsetRing = &RingStyle{Width: width, Color: &color}
+	return r
+}
+
+// FilterBlur blurs the element's own content and children (CSS blur).
+func (r *StyleRefinement) FilterBlur(radius geometry.Pixels) *StyleRefinement {
+	r.Filter = append(append([]Filter(nil), r.Filter...), BlurFilter(radius))
+	return r
+}
+
+// BackdropBlur blurs the content behind the element (CSS backdrop-filter).
+func (r *StyleRefinement) BackdropBlur(radius geometry.Pixels) *StyleRefinement {
+	r.BackdropFilter = append(append([]Filter(nil), r.BackdropFilter...), BlurFilter(radius))
+	return r
 }

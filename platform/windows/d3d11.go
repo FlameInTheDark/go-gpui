@@ -3,20 +3,20 @@
 package windows
 
 // d3d11.go implements a Direct3D 11 renderer driven entirely through
-// syscalls (no cgo), mirroring upstream gpui_wgpu's record_frame pipeline:
+// syscalls (no cgo), mirroring a GPU renderer's record_frame pipeline:
 //
-//   - an OPAQUE PRE-PASS draws every fully opaque, unshaped rectangle
-//     first (no blending, depth write), so later transparent fragments that
-//     were painted beneath them are depth-rejected;
-//   - the frame's batches then draw in painter's order: quad batches run
-//     over the full depth range (each quad writes its own depth in the
-//     vertex shader), every other batch runs at the fixed depth of the quad
-//     cursor at that point (viewport MinDepth == MaxDepth);
-//   - paths are rasterized per-pixel on the GPU (Slug winding tiles);
-//   - text sprites are contrast/gamma corrected with the upstream
-//     dwrite.hlsl functions;
-//   - transparent windows render into a flip-model composition swap chain
-//     (DirectComposition) with premultiplied blending.
+// - an OPAQUE PRE-PASS draws every fully opaque, unshaped rectangle
+// first (no blending, depth write), so later transparent fragments that
+// were painted beneath them are depth-rejected;
+// - the frame's batches then draw in painter's order: quad batches run
+// over the full depth range (each quad writes its own depth in the
+// vertex shader), every other batch runs at the fixed depth of the quad
+// cursor at that point (viewport MinDepth == MaxDepth);
+// - paths are rasterized per-pixel on the GPU (Slug winding tiles);
+// - text sprites are contrast/gamma corrected with the
+// dwrite.hlsl functions;
+// - transparent windows render into a flip-model composition swap chain
+// (DirectComposition) with premultiplied blending.
 //
 // The scene -> instance conversion lives in render/gpu.go so it stays
 // platform independent and unit-testable; this file owns the D3D objects.
@@ -81,7 +81,7 @@ const (
 	dxgiFormatR8G8B8A8UNorm = 28 // 0x1c
 	dxgiFormatB8G8R8A8UNorm = 87 // 0x57
 	dxgiFormatR8UNorm       = 61 // 0x3d
-	// Depth attachment (upstream wgpu: Depth32Float; the native Windows
+	// Depth attachment (the GPU backend: Depth32Float; the native Windows
 	// D3D renderer uses D32_FLOAT. No stencil is used, but D24S8 is
 	// universally supported, including on WARP).
 	dxgiFormatD24UNormS8Uint = 45
@@ -89,7 +89,7 @@ const (
 	dxgiUsageRenderTargetOutput = 0x20
 	dxgiSwapEffectFlipDiscard   = 4
 	// Composition swap chains require FLIP_SEQUENTIAL and premultiplied
-	// alpha (upstream create_swap_chain_for_composition; note
+	// alpha (create_swap_chain_for_composition; note
 	// DXGI_ALPHA_MODE_PREMULTIPLIED = 1, STRAIGHT = 2, IGNORE = 3).
 	dxgiSwapEffectFlipSequential = 3
 	dxgiAlphaModePremultiplied   = 1
@@ -118,7 +118,7 @@ const (
 
 	d3d11DepthWriteMaskZero = 0
 	d3d11DepthWriteMaskAll  = 1
-	// Depth convention: greater = closer (upstream CompareFunction::Greater
+	// Depth convention: greater = closer (CompareFunction.Greater
 	// with a depth clear of 0.0). NOTE: D3D11_COMPARISON_GREATER is 5;
 	// 8 is ALWAYS.
 	d3d11ComparisonGreater = 5
@@ -354,7 +354,7 @@ type d3d11MappedSubresource struct {
 
 // gpuPathCurve is the upload form of render.PathCurve: the Go struct is
 // 36 bytes (4 x Point[float32] + Sign); the HLSL PathCurve has a trailing
-// pad so its stride is 40. Converted at upload time by record().
+// pad so its stride is 40. Converted at upload time by record.
 type gpuPathCurve struct {
 	P0, P1, A, B [2]float32
 	Sign         float32
@@ -419,6 +419,9 @@ type d3d11Renderer struct {
 	tileCount, curveCount, paintCount                       int
 	batches                                                 []render.GpuBatch
 	sceneVersion                                            uint64
+	// gpuFrame owns the reused instance/path buffers between frames
+	// (BuildGpuFrameInto truncates and reuses their capacity).
+	gpuFrame render.GpuFrame
 
 	vs, ps         uintptr // uber pipeline
 	vsOpaque, psOp uintptr // opaque pre-pass pipeline
@@ -439,7 +442,7 @@ type d3d11Renderer struct {
 	monoSRV, polySRV, subSRV uintptr
 	monoCap, polyCap, subCap int
 
-	// Font gamma parameters (upstream RenderingParameters).
+	// Font gamma parameters (RenderingParameters).
 	gamma gammaRenderingParameters
 
 	width, height int
@@ -549,15 +552,15 @@ func newD3D11RendererWithDriver(driver uintptr, hwnd syscall.Handle, width, heig
 }
 
 // createCompositionSwapChain builds the transparent-window presentation
-// stack (upstream create_swap_chain_for_composition + get_comp_device):
+// stack (create_swap_chain_for_composition + get_comp_device):
 //
 //	D3D11CreateDevice (no swap chain)
 //	CreateDXGIFactory1(IID_IDXGIFactory2)
-//	IDXGIFactory2::CreateSwapChainForComposition (FLIP_SEQUENTIAL,
-//	                                             premultiplied alpha)
+//	IDXGIFactory2.CreateSwapChainForComposition (FLIP_SEQUENTIAL,
+//	 premultiplied alpha)
 //	DCompositionCreateDevice -> CreateTargetForHwnd(hwnd, topmost)
-//	  -> CreateVisual -> visual.SetContent(swapchain) -> target.SetRoot
-//	  -> device.Commit
+//	 -> CreateVisual -> visual.SetContent(swapchain) -> target.SetRoot
+//	 -> device.Commit
 func (r *d3d11Renderer) createCompositionSwapChain(hwnd syscall.Handle, driver uintptr, width, height int) error {
 	if err := procD3D11CreateDevice.Find(); err != nil {
 		return fmt.Errorf("d3d11.dll unavailable: %w", err)
@@ -607,7 +610,7 @@ func (r *d3d11Renderer) createCompositionSwapChain(hwnd syscall.Handle, driver u
 	if err := dcompCreateDevice(0, &iidIDCompositionDevice, &r.dcomp); err != nil {
 		return err
 	}
-	// Topmost = TRUE matches upstream's composition targets (the visual
+	// Topmost = TRUE matches the composition targets (the visual
 	// hosts the whole window content).
 	if err := dcompCreateTargetForHwnd(r.dcomp, hwnd, true, &r.dcompTarget); err != nil {
 		return fmt.Errorf("dcomp: CreateTargetForHwnd failed: %w", err)
@@ -771,8 +774,8 @@ func (r *d3d11Renderer) createPipeline() error {
 
 	// Blend states. Straight alpha for opaque windows; premultiplied for
 	// composition swap chains (the shader premultiplies its output when
-	// the CB premultiplied flag is set, upstream blend_color); blending
-	// disabled for the opaque pre-pass (upstream blend: None).
+	// the CB premultiplied flag is set); blending
+	// disabled for the opaque pre-pass (blend: None).
 	straight := d3d11BlendDesc{}
 	straight.RenderTarget[0].BlendEnable = 1
 	straight.RenderTarget[0].SrcBlend = d3d11BlendSrcAlpha
@@ -812,9 +815,9 @@ func (r *d3d11Renderer) createPipeline() error {
 
 	// Depth-stencil states: the opaque pre-pass writes depth (mask ALL),
 	// the blended passes only test it (mask ZERO). Both use the GREATER
-	// compare with a 0.0-cleared buffer: greater = closer (upstream
-	// CompareFunction::Greater). Stencil is disabled; the op descs are
-	// filled with KEEP/ALWAYS like upstream create_depth_stencil_state.
+	// compare with a 0.0-cleared buffer: greater = closer (
+	// CompareFunction.Greater). Stencil is disabled; the op descs are
+	// filled with KEEP/ALWAYS.
 	stencilOp := d3d11DepthStencilOpDesc{
 		StencilFailOp:      d3d11StencilOpKeep,
 		StencilDepthFailOp: d3d11StencilOpKeep,
@@ -938,7 +941,7 @@ func (r *d3d11Renderer) uploadAtlas(atlas *render.Atlas) error {
 	// Rebuild the mirrors whenever page counts CHANGE, not only grow: the
 	// CPU atlas auto-prunes stale pages (AtlasMaxTexturesPerKind) and
 	// remaps the surviving pages' indices — the GPU arrays must be rebuilt
-	// wholesale or stale indices sample dropped pages (upstream evicts
+	// wholesale or stale indices sample dropped pages (evicts
 	// textures in the renderers the same way).
 	if monoCount != r.monoCap || polyCount != r.polyCap || subCount != r.subCap {
 		if err := r.recreateAtlasArrays(monoCount, polyCount, subCount, atlas); err != nil {
@@ -1078,7 +1081,7 @@ func (r *d3d11Renderer) Render(scene *render.Scene, version uint64, atlas *rende
 	if err := r.resize(width, height); err != nil {
 		return err // device lost: caller falls back to software
 	}
-	// GPUI reuses two scene objects. If paints are coalesced, the same
+	// The renderer reuses two scene objects. If paints are coalesced, the same
 	// pointer can now describe a completely different frame.
 	if version != r.sceneVersion && scene != nil {
 		if err := r.record(scene, atlas); err != nil {
@@ -1139,7 +1142,7 @@ func (r *d3d11Renderer) Render(scene *render.Scene, version uint64, atlas *rende
 	blendFactor := [4]float32{}
 	fullVP := d3d11Viewport{Width: float32(width), Height: float32(height), MaxDepth: 1}
 
-	// 1) Opaque pre-pass (upstream draw_instances with the opaque_quads
+	// 1) Opaque pre-pass (draw_instances with the opaque_quads
 	// pipeline): every quad, last first; the vertex shader culls
 	// non-opaque rectangles to CULLED_POSITION, writes flat colors with
 	// blending disabled and depth write ON.
@@ -1156,7 +1159,7 @@ func (r *d3d11Renderer) Render(scene *render.Scene, version uint64, atlas *rende
 		ctxDrawInstanced(r.context, 4, uint32(r.quadCount), 0, 0)
 	}
 
-	// 2) Blended batches in painter's order (upstream record_frame's
+	// 2) Blended batches in painter's order (record_frame's
 	// batch loop): quad batches run over the full depth range; every
 	// other batch runs at the fixed depth of the quad cursor at that
 	// point (viewport MinDepth == MaxDepth collapses all shader depths).
@@ -1270,7 +1273,8 @@ func (r *d3d11Renderer) resetFrame() {
 // record converts the scene into the GPU frame structure and uploads every
 // per-kind instance list plus the path tile/curve/paint buffers.
 func (r *d3d11Renderer) record(scene *render.Scene, atlas *render.Atlas) error {
-	frame := render.BuildGpuFrame(scene, atlas)
+	frame := &r.gpuFrame
+	render.BuildGpuFrameInto(frame, scene, atlas)
 	r.quadCount = frame.QuadCount
 	r.depthScale = frame.DepthScale
 	r.shadowCount = len(frame.Shadows)

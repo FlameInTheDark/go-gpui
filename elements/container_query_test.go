@@ -12,7 +12,7 @@ import (
 
 // TestContainerQueryReceivesAssignedSize verifies the render callback gets
 // the size assigned during layout — the full parent size by default, or
-// the style's explicit size when one is set (upstream container_query
+// the style's explicit size when one is set (container_query
 // semantics: the element's own size comes solely from its style).
 func TestContainerQueryReceivesAssignedSize(t *testing.T) {
 	var defaultSize, sizedSize geometry.Size[geometry.Pixels]
@@ -85,7 +85,7 @@ func TestContainerQuerySwitchesLayoutBySize(t *testing.T) {
 }
 
 // TestSurfacePaintsContent verifies the surface element paints its source
-// image within its bounds (upstream surface; the port routes through the
+// image within its bounds (surface; it routes through the
 // image path with ObjectFit semantics).
 func TestSurfacePaintsContent(t *testing.T) {
 	src := image.NewRGBA(image.Rect(0, 0, 8, 8))

@@ -1,6 +1,5 @@
-// Package action implements gpui's Action system: named, cloneable,
-// dispatchable command objects plus a registry that can build actions from
-// JSON input.
+// Package action implements a named, cloneable, dispatchable command system
+// plus a registry that can build actions from JSON input.
 package action
 
 import (
@@ -14,7 +13,7 @@ import (
 // Action is a dispatchable command. Implementations are typically unit
 // structs registered via Registry.Register.
 type Action interface {
-	// Name returns the namespaced name, e.g. "editor::MoveUp".
+	// Name returns the namespaced name, e.g. "editor.MoveUp".
 	Name() string
 	// BoxedClone clones the action.
 	BoxedClone() Action
@@ -33,7 +32,7 @@ type Buildable interface {
 // `actions!(namespace, [Name, ...])` macro. Define one with:
 //
 //	type MoveUp struct{ action.Unit[MoveUp] }
-//	func (MoveUp) Name() string { return "editor::MoveUp" }
+//	func (MoveUp) Name string { return "editor.MoveUp" }
 type Unit[T any] struct{}
 
 // BoxedClone implements Action by returning a zero T.
@@ -59,7 +58,7 @@ type NoAction struct {
 }
 
 // Name implements Action.
-func (NoAction) Name() string { return "gpui::NoAction" }
+func (NoAction) Name() string { return "go-gpui::NoAction" }
 
 // Unbind unbinds bindings whose action name matches, regardless of context.
 type Unbind struct {
@@ -69,7 +68,7 @@ type Unbind struct {
 }
 
 // Name implements Action.
-func (Unbind) Name() string { return "gpui::Unbind" }
+func (Unbind) Name() string { return "go-gpui::Unbind" }
 
 // BoxedClone implements Action.
 func (u Unbind) BoxedClone() Action { return Unbind{Target: u.Target} }
@@ -98,9 +97,8 @@ func IsUnbind(a Action) (string, bool) {
 	return u.Target, ok
 }
 
-// Registry maps action names to constructors, mirroring gpui's
-// ActionRegistry. Rust uses the inventory crate for auto-registration; Go
-// registers explicitly (typically in an init function).
+// Registry maps action names to constructors. Registration is explicit in
+// Go (typically in an init function) rather than relying on global discovery.
 type Registry struct {
 	mu        sync.RWMutex
 	builders  map[string]func() Action
@@ -116,8 +114,8 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Register adds a constructor for an action type under its Name(). Panics on
-// duplicate names, like upstream.
+// Register adds a constructor for an action type under its Name. Panics on
+// duplicate names.
 func (r *Registry) Register(build func() Action) {
 	a := build()
 	name := a.Name()

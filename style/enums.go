@@ -1,10 +1,14 @@
-// Enums of the gpui style system, ported from style.rs / scene.rs /
-// platform.rs. Each mirrors a CSS-like concept used by the layout and paint
+// Enums of the gpui style system, implemented from / /
+//. Each mirrors a CSS-like concept used by the layout and paint
 // pipelines.
 
 package style
 
 import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
 	gc "github.com/FlameInTheDark/go-gpui/color"
 )
 
@@ -224,18 +228,18 @@ const (
 )
 
 // MouseCursor is the semantic mouse cursor an element requests while the
-// pointer hovers it (upstream crate::MouseCursor). Elements set it through
+// pointer hovers it (crate.MouseCursor). Elements set it through
 // the Styled API; the window resolves the hovered request each frame and
-// applies it through the platform (upstream Window::reset_cursor_style).
+// applies it through the platform (Window.reset_cursor_style).
 type MouseCursor uint8
 
 const (
-	// MouseCursorDefault is the platform arrow (upstream MouseCursor::Default).
+	// MouseCursorDefault is the platform arrow (MouseCursor.Default).
 	MouseCursorDefault MouseCursor = 0
-	// MouseCursorPointingHand marks clickable content (upstream
-	// MouseCursor::CursorPointingHand).
+	// MouseCursorPointingHand marks clickable content (
+	// MouseCursor.CursorPointingHand).
 	MouseCursorPointingHand MouseCursor = 1
-	// MouseCursorText marks selectable text (upstream MouseCursor::IBeam).
+	// MouseCursorText marks selectable text (MouseCursor.IBeam).
 	MouseCursorText MouseCursor = 2
 	// MouseCursorResizeLeftRight marks horizontal resizers.
 	MouseCursorResizeLeftRight MouseCursor = 3
@@ -252,7 +256,7 @@ const (
 )
 
 // ToCursorStyle maps the semantic cursor to the platform vocabulary
-// (upstream MouseCursor::to_cursor_style).
+// (MouseCursor.to_cursor_style).
 func (m MouseCursor) ToCursorStyle() CursorStyle {
 	switch m {
 	case MouseCursorPointingHand:
@@ -357,6 +361,89 @@ const (
 // U+2026 HORIZONTAL ELLIPSIS.
 const DefaultEllipsis = "…"
 
+// TextTransform applies a case transformation at layout time (CSS
+// text-transform). Transformations preserve the UTF-8 byte length of the
+// source so run ranges and caret indices keep mapping onto the same text;
+// characters whose case mapping would change the byte length are left as-is,
+// matching the byte-length-preserving transform.
+type TextTransform uint8
+
+const (
+	// TextTransformNone leaves the text unchanged (default).
+	TextTransformNone TextTransform = 0
+	// TextTransformUppercase maps every character to uppercase.
+	TextTransformUppercase TextTransform = 1
+	// TextTransformLowercase maps every character to lowercase.
+	TextTransformLowercase TextTransform = 2
+	// TextTransformCapitalize uppercases the first alphabetic character of
+	// each word and leaves the rest unchanged.
+	TextTransformCapitalize TextTransform = 3
+)
+
+// ApplyTextTransform applies t to value while preserving its UTF-8 byte
+// length, so run ranges and caret indices stay valid. Characters whose case
+// mapping would expand (for example 'ß' to "SS") are left unchanged, which is
+// what this implementation does so shaped runs keep their byte lengths.
+func ApplyTextTransform(value string, t TextTransform) string {
+	switch t {
+	case TextTransformNone:
+		return value
+	case TextTransformUppercase:
+		return mapCasePreserving(value, true)
+	case TextTransformLowercase:
+		return mapCasePreserving(value, false)
+	case TextTransformCapitalize:
+		var b strings.Builder
+		b.Grow(len(value))
+		atWordStart := true
+		for _, r := range value {
+			if atWordStart && unicode.IsLetter(r) {
+				writeCaseMapped(&b, r, true)
+				atWordStart = false
+				continue
+			}
+			b.WriteRune(r)
+			if !isWordRune(r) {
+				atWordStart = true
+			}
+		}
+		return b.String()
+	default:
+		return value
+	}
+}
+
+func mapCasePreserving(value string, upper bool) string {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		writeCaseMapped(&b, r, upper)
+	}
+	return b.String()
+}
+
+func writeCaseMapped(b *strings.Builder, r rune, upper bool) {
+	var mapped string
+	if upper {
+		mapped = strings.ToUpper(string(r))
+	} else {
+		mapped = strings.ToLower(string(r))
+	}
+	if len(mapped) == utf8.RuneLen(r) && utf8.RuneCountInString(mapped) == 1 {
+		b.WriteString(mapped)
+		return
+	}
+	b.WriteRune(r)
+}
+
+// isWordRune reports whether r keeps a capitalize word open. Apostrophes
+// and combining marks stay inside a word so "don't" capitalizes to "Don't";
+// whitespace and punctuation such as '-' start a new word.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) ||
+		r == '\'' || r == '\u2019' || r == '_'
+}
+
 // TextAlign selects horizontal text alignment (CSS text-align).
 type TextAlign uint8
 
@@ -429,28 +516,27 @@ type GridTemplate struct {
 }
 
 // AnchorCorner names the corner (or edge center) of a box used to pin one
-// element against another (upstream crate::Anchor; consumed by the Anchored
+// element against another (crate.Anchor; consumed by the Anchored
 // element, see elements/anchored.go).
 type AnchorCorner uint8
 
 const (
-	// AnchorCornerTopLeft names the top-left corner (upstream Anchor::TopLeft).
+	// AnchorCornerTopLeft names the top-left corner (Anchor.TopLeft).
 	AnchorCornerTopLeft AnchorCorner = iota
-	// AnchorCornerTopRight names the top-right corner (upstream Anchor::TopRight).
+	// AnchorCornerTopRight names the top-right corner (Anchor.TopRight).
 	AnchorCornerTopRight
-	// AnchorCornerBottomLeft names the bottom-left corner (upstream Anchor::BottomLeft).
+	// AnchorCornerBottomLeft names the bottom-left corner (Anchor.BottomLeft).
 	AnchorCornerBottomLeft
-	// AnchorCornerBottomRight names the bottom-right corner (upstream Anchor::BottomRight).
+	// AnchorCornerBottomRight names the bottom-right corner (Anchor.BottomRight).
 	AnchorCornerBottomRight
-	// AnchorCornerTopCenter names the center of the top edge (upstream Anchor::TopCenter).
+	// AnchorCornerTopCenter names the center of the top edge (Anchor.TopCenter).
 	AnchorCornerTopCenter
-	// AnchorCornerBottomCenter names the center of the bottom edge (upstream Anchor::BottomCenter).
+	// AnchorCornerBottomCenter names the center of the bottom edge (Anchor.BottomCenter).
 	AnchorCornerBottomCenter
 )
 
-// FlipHorizontal mirrors the corner across the vertical axis, upstream
-// Anchor::other_side_along(Axis::Horizontal): TopLeft <-> TopRight, the
-// center anchors keep their horizontal side.
+// FlipHorizontal mirrors the corner across the vertical axis: TopLeft becomes
+// TopRight, and the center anchors keep their horizontal side.
 func (c AnchorCorner) FlipHorizontal() AnchorCorner {
 	switch c {
 	case AnchorCornerTopLeft, AnchorCornerBottomLeft:
@@ -461,9 +547,8 @@ func (c AnchorCorner) FlipHorizontal() AnchorCorner {
 	return c
 }
 
-// FlipVertical mirrors the corner across the horizontal axis, upstream
-// Anchor::other_side_along(Axis::Vertical): TopLeft <-> BottomLeft, the
-// center anchors keep their vertical side.
+// FlipVertical mirrors the corner across the horizontal axis: TopLeft becomes
+// BottomLeft, and the center anchors keep their vertical side.
 func (c AnchorCorner) FlipVertical() AnchorCorner {
 	switch c {
 	case AnchorCornerTopLeft:

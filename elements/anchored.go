@@ -10,10 +10,10 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Anchored (upstream elements/anchored.rs, condensed)
+// Anchored (, condensed)
 // ---------------------------------------------------------------------------
 
-// anchoredPlacement selects where the anchored child pins (upstream
+// anchoredPlacement selects where the anchored child pins (
 // Placement).
 type anchoredPlacement struct {
 	// kind: 0 = InPlace, 1 = At(position), 2 = Attached{target, corner}
@@ -24,24 +24,24 @@ type anchoredPlacement struct {
 }
 
 // Anchored displays a child element that avoids overflowing the window
-// bounds (upstream anchored()). During prepaint the child is measured and
+// bounds (anchored). During prepaint the child is measured and
 // positioned so its AnchorCorner sits on the anchor point; when the placed
 // child would overflow the window it flips vertically/horizontally to the
-// side with room (upstream SwitchAnchor fit mode), or is clamped to the
-// window edges when SnapToWindow is set (upstream SnapToWindow).
+// side with room (SwitchAnchor fit mode), or is clamped to the
+// window edges when SnapToWindow is set (SnapToWindow).
 //
 // The anchor point is, in order:
-//   - Position(p) — an explicit point in window coordinates (upstream
-//     Placement::At),
-//   - Attach(target, corner) — a corner of an explicit target rect (upstream
-//     Placement::Attached, with the flip-to-the-other-side behavior),
-//   - the corner of the element registered under Anchor(id) (resolved each
-//     frame through the window's element bounds table, gpui.Window.ElementBounds),
-//   - otherwise the Anchored element's own layout origin (upstream
-//     Placement::InPlace).
+// - Position(p) — an explicit point in window coordinates (
+// Placement.At),
+// - Attach(target, corner) — a corner of an explicit target rect (
+// Placement.Attached, with the flip-to-the-other-side behavior),
+// - the corner of the element registered under Anchor(id) (resolved each
+// frame through the window's element bounds table, gpui.Window.ElementBounds),
+// - otherwise the Anchored element's own layout origin (
+// Placement.InPlace).
 //
-// The anchored child is measured and participates in layout like upstream;
-// the wrapper itself lays out absolutely (upstream Style { position:
+// The anchored child is measured and participates in layout;
+// the wrapper itself lays out absolutely (Style { position:
 // Absolute, display: Flex }). Position the Anchored inside a Deferred (see
 // elements.Deferred) when it should draw above the rest of the tree, and
 // register the anchor element with RegisterAnchor before the Anchored
@@ -57,8 +57,8 @@ type Anchored struct {
 	offset       geometry.Point[geometry.Pixels]
 	placement    *anchoredPlacement
 	// localPosition interprets Position/Attach coordinates relative to the
-	// parent element instead of the window (upstream
-	// AnchoredPositionMode::Local).
+	// parent element instead of the window (
+	// AnchoredPositionMode.Local).
 	localPosition bool
 
 	// placedOrigin records the computed child origin for the current frame
@@ -72,25 +72,25 @@ func NewAnchored(child gpui.Element) *Anchored {
 }
 
 // AnchorCorner sets which corner (or edge center) of the child is pinned to
-// the anchor point (upstream Anchored::anchor).
+// the anchor point (Anchored.anchor).
 func (a *Anchored) AnchorCorner(corner style.AnchorCorner) *Anchored {
 	a.corner = corner
 	return a
 }
 
 // SnapToWindow controls the fit mode: when true the child snaps to the
-// window edges instead of switching the anchor corner on overflow (upstream
-// Anchored::snap_to_window); when false (the default) the corner flips to
-// the other side when the flip fits (upstream AnchoredFitMode::SwitchAnchor).
+// window edges instead of switching the anchor corner on overflow (
+// Anchored.snap_to_window); when false (the default) the corner flips to
+// the other side when the flip fits (AnchoredFitMode.SwitchAnchor).
 func (a *Anchored) SnapToWindow(v bool) *Anchored {
 	a.snap = v
 	return a
 }
 
 // Anchor pins the child to a registered anchor element: the child's corner
-// is placed on the matching corner of the anchor's bounds (upstream has no
-// id lookup — it takes explicit positions via Anchored::position/attach;
-// the port resolves ids through RegisterAnchor + the window's element bounds
+// is placed on the matching corner of the anchor's bounds (has no
+// id lookup — it takes explicit positions via Anchored.position/attach;
+// this implementation resolves ids through RegisterAnchor + the window's element bounds
 // table). The id must be hashable (string, int, gpui.ElementId, ...). Pass
 // an gpui.Element directly to skip the registry.
 func (a *Anchored) Anchor(id any) *Anchored {
@@ -98,16 +98,16 @@ func (a *Anchored) Anchor(id any) *Anchored {
 	return a
 }
 
-// Position sets an explicit anchor point in window coordinates (upstream
-// Anchored::position / Placement::At); without it, the location where the
-// anchored element is rendered is used (Placement::InPlace).
+// Position sets an explicit anchor point in window coordinates (
+// Anchored.position / Placement.At); without it, the location where the
+// anchored element is rendered is used (Placement.InPlace).
 func (a *Anchored) Position(p geometry.Point[geometry.Pixels]) *Anchored {
 	a.placement = &anchoredPlacement{kind: 1, point: p}
 	return a
 }
 
 // Attach places the element with its AnchorCorner on the given corner of
-// target (upstream Anchored::attach): a submenu puts its top-left corner
+// target (Anchored.attach): a submenu puts its top-left corner
 // on its row's top-right corner. If the element does not fit in the window
 // it moves to the other side of the target, as long as that side fits
 // better; the offset flips with it. SwitchAnchor has no effect here.
@@ -117,7 +117,7 @@ func (a *Anchored) Attach(target geometry.Bounds[geometry.Pixels], corner style.
 }
 
 // PositionModeLocal interprets Position/Attach coordinates as relative to
-// the parent element (upstream AnchoredPositionMode::Local); the default
+// the parent element (AnchoredPositionMode.Local); the default
 // interprets them relative to the window.
 func (a *Anchored) PositionModeLocal(local bool) *Anchored {
 	a.localPosition = local
@@ -125,7 +125,7 @@ func (a *Anchored) PositionModeLocal(local bool) *Anchored {
 }
 
 // SnapToWindowWithMargin snaps to the window edges and leaves margins
-// (upstream Anchored::snap_to_window_with_margin).
+// (Anchored.snap_to_window_with_margin).
 func (a *Anchored) SnapToWindowWithMargin(edges geometry.Edges[geometry.Pixels]) *Anchored {
 	a.snap = true
 	a.hasSnapEdges = true
@@ -133,8 +133,8 @@ func (a *Anchored) SnapToWindowWithMargin(edges geometry.Edges[geometry.Pixels])
 	return a
 }
 
-// Offset shifts the final position by the given amount (upstream
-// Anchored::offset); the offset flips with the corner when the placement
+// Offset shifts the final position by the given amount (
+// Anchored.offset); the offset flips with the corner when the placement
 // flips.
 func (a *Anchored) Offset(p geometry.Point[geometry.Pixels]) *Anchored {
 	a.offset = p
@@ -144,7 +144,7 @@ func (a *Anchored) Offset(p geometry.Point[geometry.Pixels]) *Anchored {
 // StyleRef returns the refinement.
 func (a *Anchored) StyleRef() *style.StyleRefinement { return a.st }
 
-// ElementID implements Element (upstream Anchored has no id).
+// ElementID implements Element (Anchored has no id).
 func (a *Anchored) ElementID() gpui.ElementId { return gpui.ElementId{} }
 
 // RequestLayout implements Element. The wrapper is absolutely positioned
@@ -159,20 +159,20 @@ func (a *Anchored) RequestLayout(w *gpui.Window) {
 
 // Prepaint implements Element: measure the child, resolve the anchor point,
 // flip/clamp against the window bounds and prepaint the child at the
-// resulting offset (upstream Anchored::prepaint).
+// resulting offset (Anchored.prepaint).
 func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
 	if a.child == nil {
 		return
 	}
 
-	// Child size from the layout tree (upstream unions the children's
+	// Child size from the layout tree (unions the children's
 	// layout_bounds).
 	childSize := bounds.Size
 	if node, ok := w.NodeOf(a.child); ok {
 		childSize = w.LayoutBounds(node).Size
 	}
 
-	// Anchor point (upstream Placement / AnchoredPositionMode).
+	// Anchor point (Placement / AnchoredPositionMode).
 	var anchorPoint *geometry.Point[geometry.Pixels]
 	if a.placement != nil {
 		switch a.placement.kind {
@@ -192,7 +192,7 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		}
 	}
 
-	// get_position_and_bounds (upstream AnchoredPositionMode): Window
+	// get_position_and_bounds (AnchoredPositionMode): Window
 	// mode anchors at the point (falling back to this element's layout
 	// origin); Local mode adds the parent element's origin.
 	origin := bounds.Origin
@@ -218,15 +218,15 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	}
 	origin, desired = compute(anchorPoint, a.corner, a.offset)
 
-	// Limits: the window viewport (upstream limits = Bounds { origin:
-	// Point::default(), size: window.viewport_size() }).
+	// Limits: the window viewport (limits = Bounds { origin:
+	// Point.default, size: window.viewport_size }).
 	limits := geometry.Bounds[geometry.Pixels]{Size: w.LogicalContentSize()}
 
-	// Collision avoidance (upstream prepaint).
+	// Collision avoidance (prepaint).
 	if a.placement != nil && a.placement.kind == 2 {
 		// Attached: flip to the other side of the target when this
-		// side overflows and the flipped side fits better (upstream
-		// Placement::Attached handling; SwitchAnchor has no effect).
+		// side overflows and the flipped side fits better (
+		// Placement.Attached handling; SwitchAnchor has no effect).
 		overflowAlong := func(b geometry.Bounds[geometry.Pixels], horizontal bool) geometry.Pixels {
 			if horizontal {
 				l := maxPx(limits.Left().Sub(b.Left()), 0)
@@ -238,7 +238,7 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 			return t.Add(bo)
 		}
 		// isOutsideTarget: the anchor corner and the target corner are
-		// on opposite sides along the axis (upstream side_along).
+		// on opposite sides along the axis (side_along).
 		isOutsideTarget := func(corner, targetCorner style.AnchorCorner, horizontal bool) bool {
 			return sideOf(corner, horizontal) != 0 && sideOf(corner, horizontal) == -sideOf(targetCorner, horizontal)
 		}
@@ -278,7 +278,7 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		}
 	} else if !a.snap {
 		// SwitchAnchor flips the corner per axis only when the
-		// flipped placement fits (upstream AnchoredFitMode::SwitchAnchor).
+		// flipped placement fits (AnchoredFitMode.SwitchAnchor).
 		corner := a.corner
 		if desired.Left().AsF32() < limits.Left().AsF32() || desired.Right().AsF32() > limits.Right().AsF32() {
 			switched := boundsFromAnchorAndSize(corner.FlipHorizontal(), origin, childSize)
@@ -296,7 +296,7 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	}
 
 	// Snap the child to the window edges when it still overflows, aligning
-	// to the left/top when it is larger than the window (upstream
+	// to the left/top when it is larger than the window (
 	// snapping; margins from SnapToWindowWithMargin).
 	edgeL, edgeR := a.snapEdges.Left, a.snapEdges.Right
 	edgeT, edgeB := a.snapEdges.Top, a.snapEdges.Bottom
@@ -314,7 +314,7 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	}
 
 	// Move the child by the difference between the desired origin and this
-	// element's layout origin (upstream with_element_offset(offset) with
+	// element's layout origin (with_element_offset(offset) with
 	// offset = desired.origin - bounds.origin).
 	delta := geometry.Point[geometry.Pixels]{
 		X: desired.Origin.X.Sub(bounds.Origin.X),
@@ -415,11 +415,11 @@ func lookupAnchor(w *gpui.Window, id any) gpui.Element {
 }
 
 // ---------------------------------------------------------------------------
-// Geometry helpers (upstream Bounds::from_anchor_and_size / Bounds::corner)
+// Geometry helpers (Bounds.from_anchor_and_size / Bounds.corner)
 // ---------------------------------------------------------------------------
 
 // anchorCornerPoint returns the point of the bounds named by the corner
-// (upstream Bounds::corner).
+// (Bounds.corner).
 func anchorCornerPoint(corner style.AnchorCorner, b geometry.Bounds[geometry.Pixels]) geometry.Point[geometry.Pixels] {
 	switch corner {
 	case style.AnchorCornerTopLeft:
@@ -439,7 +439,7 @@ func anchorCornerPoint(corner style.AnchorCorner, b geometry.Bounds[geometry.Pix
 }
 
 // boundsFromAnchorAndSize builds bounds so the given corner sits on p
-// (upstream Bounds::from_anchor_and_size).
+// (Bounds.from_anchor_and_size).
 func boundsFromAnchorAndSize(corner style.AnchorCorner, p geometry.Point[geometry.Pixels], size geometry.Size[geometry.Pixels]) geometry.Bounds[geometry.Pixels] {
 	var x, y float32
 	switch corner {
@@ -463,7 +463,7 @@ func boundsFromAnchorAndSize(corner style.AnchorCorner, p geometry.Point[geometr
 }
 
 // scrollbarStyle builds a solid quad style for painted scrollbars (track and
-// thumb quads; upstream paints scrollbars with fixed overlay colors).
+// thumb quads; this implementation paints scrollbars with fixed overlay colors).
 func scrollbarStyle(color gc.Hsla) style.Style {
 	st := style.DefaultStyle()
 	st.Background = &gc.Background{Tag: gc.BackgroundTagSolid, Solid: color}

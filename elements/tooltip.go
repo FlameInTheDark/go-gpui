@@ -6,7 +6,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/gpui"
 )
 
-// Tooltip is the small hover surface shown by Div.Tooltip (upstream tooltip
+// Tooltip is the small hover surface shown by Div.Tooltip (tooltip
 // views: a compact labeled panel painted above the whole tree near the
 // cursor). It is a styled div, so the fluent style API applies; build custom
 // tooltips either by styling this element or with Div.TooltipBuilder.

@@ -6,18 +6,18 @@ import (
 )
 
 // This file converts a Scene into the GPU frame structure the backends draw.
-// The architecture mirrors upstream gpui_wgpu's wgpu_renderer.rs:
+// The architecture follows a GPU-first design:
 //
-//   - every primitive kind has its own instance list, drawn by its own
-//     pipeline (one uber-shader, per-kind entry points);
-//   - fully opaque, unshaped quads are additionally drawn by an OPAQUE PRE-PASS
-//     (no blending, depth write) before the blended batches, so transparent
-//     fragments behind them are depth-rejected exactly like upstream;
-//   - the primitive lists are sorted and then interleaved into BATCHES in the
-//     (order, kind) sequence the software rasterizer paints; each non-quad
-//     batch draws at the fixed depth of the quad cursor at that point;
-//   - paths are NOT baked into atlas tiles: they are binned into PathTiles
-//     (path_winding.rs port) and rasterized per-pixel on the GPU (Slug).
+// - every primitive kind has its own instance list, drawn by its own
+// pipeline (one uber-shader, per-kind entry points);
+// - fully opaque, unshaped quads are additionally drawn by an OPAQUE PRE-PASS
+// (no blending, depth write) before the blended batches, so transparent
+// fragments behind them are depth-rejected exactly;
+// - the primitive lists are sorted and then interleaved into BATCHES in the
+// (order, kind) sequence the software rasterizer paints; each non-quad
+// batch draws at the fixed depth of the quad cursor at that point;
+// - paths are NOT baked into atlas tiles: they are binned into PathTiles
+// (implementation) and rasterized per-pixel on the GPU (Slug).
 //
 // The per-pixel math itself (SDF quads, borders, shadows, gradients) lives in
 // the shader that consumes these instances; the layout below is the shared
@@ -51,21 +51,21 @@ const (
 // GpuInstance is one instanced quad: 15 float4 rows (240 bytes, matching
 // the HLSL Instance struct). Field meanings by row:
 //
-//	 0 Bounds          x, y, w, h                (device px)
-//	 1 ContentMask     x0, y0, x1, y1            (device px, inclusive)
-//	 2 Radii           top-left, top-right, bottom-right, bottom-left
-//	 3 BorderWidths    top, right, bottom, left
-//	 4 Color0          background color or gradient stop 0 (straight RGBA)
-//	 5 Color1          gradient stop 1 (straight RGBA)
-//	 6 BorderColor     straight RGBA
-//	 7 ShapeBounds     shadow shape x, y, w, h
-//	 8 ShapeRadii      shadow shape corner radii
-//	 9 UVMat row 0     u = a*px + b*py + c
-//	10 UVMat row 1     v = d*px + e*py + f
-//	11 Misc            backgroundTag, angleOrPatternParam, blurRadius, inset
-//	12 Misc2           primType, borderStyle, underlineThickness, texKind
-//	13 Misc3           texIndex, opacity, clipRounded, grayscale
-//	14 Misc4           colorSpace, stop0Pct, stop1Pct, unused
+//	 0 Bounds x, y, w, h (device px)
+//	 1 ContentMask x0, y0, x1, y1 (device px, inclusive)
+//	 2 Radii top-left, top-right, bottom-right, bottom-left
+//	 3 BorderWidths top, right, bottom, left
+//	 4 Color0 background color or gradient stop 0 (straight RGBA)
+//	 5 Color1 gradient stop 1 (straight RGBA)
+//	 6 BorderColor straight RGBA
+//	 7 ShapeBounds shadow shape x, y, w, h
+//	 8 ShapeRadii shadow shape corner radii
+//	 9 UVMat row 0 u = a*px + b*py + c
+//	10 UVMat row 1 v = d*px + e*py + f
+//	11 Misc backgroundTag, angleOrPatternParam, blurRadius, inset
+//	12 Misc2 primType, borderStyle, underlineThickness, texKind
+//	13 Misc3 texIndex, opacity, clipRounded, grayscale
+//	14 Misc4 colorSpace, stop0Pct, stop1Pct, unused
 type GpuInstance [15][4]float32
 
 const gpuInstanceStride = len(GpuInstance{}) * 4 * 4 // 240
@@ -85,7 +85,7 @@ const (
 
 // GpuBatch is one contiguous instance range of one kind in the draw sequence.
 // Start/Count index into the kind's instance list. Depth is the fixed
-// fragment depth for non-quad batches (upstream: the quad cursor depth at
+// fragment depth for non-quad batches (the quad cursor depth at
 // that point in the batch sequence, applied via the viewport depth range);
 // quad batches use the full depth range and per-quad depths.
 type GpuBatch struct {
@@ -95,8 +95,8 @@ type GpuBatch struct {
 	Depth float32
 }
 
-// GpuFrame is the GPU-ready representation of one scene (upstream's
-// write_instances + batches() result).
+// GpuFrame is the GPU-ready representation of one scene (the recorded
+// instances and batches).
 type GpuFrame struct {
 	Width, Height int
 	// QuadCount matches len(Quads): the opaque pre-pass reads quads reversed
@@ -111,7 +111,7 @@ type GpuFrame struct {
 	Sub       []GpuInstance
 	Poly      []GpuInstance
 
-	// Paths: tiles binned per path (upstream PathTiles), with Paint indices
+	// Paths: tiles binned per path (PathTiles), with Paint indices
 	// into PathPaints.
 	PathTiles  []PathTileGpu
 	PathCurves []PathCurve
@@ -122,15 +122,43 @@ type GpuFrame struct {
 
 // BuildGpuFrame converts a scene into the GPU frame structure.
 func BuildGpuFrame(scene *Scene, atlas *Atlas) GpuFrame {
-	f := GpuFrame{}
+	var f GpuFrame
+	BuildGpuFrameInto(&f, scene, atlas)
+	return f
+}
+
+// BuildGpuFrameInto is BuildGpuFrame into a caller-owned frame whose slice
+// capacities are reused. The renderer keeps one frame across draws: a full
+// repaint otherwise allocates several megabytes of instance and path buffers
+// every frame (a GpuInstance is 240 bytes).
+func BuildGpuFrameInto(f *GpuFrame, scene *Scene, atlas *Atlas) {
+	f.Shadows = f.Shadows[:0]
+	f.Quads = f.Quads[:0]
+	f.Underines = f.Underines[:0]
+	f.Mono = f.Mono[:0]
+	f.Sub = f.Sub[:0]
+	f.Poly = f.Poly[:0]
+	f.PathTiles = f.PathTiles[:0]
+	f.PathCurves = f.PathCurves[:0]
+	f.PathPaints = f.PathPaints[:0]
+	f.Batches = f.Batches[:0]
+	f.Width, f.Height = 0, 0
+	f.QuadCount = 0
+	f.DepthScale = 0
 	if scene == nil || scene.Empty() {
-		return f
+		return
 	}
 	indices := scene.SortedIndices()
-	f.Quads = make([]GpuInstance, len(scene.Quads))
+	if cap(f.Quads) < len(scene.Quads) {
+		f.Quads = make([]GpuInstance, len(scene.Quads))
+	} else {
+		f.Quads = f.Quads[:len(scene.Quads)]
+	}
 	for i := range scene.Quads {
 		if inst, ok := gpuQuad(scene.Quads[i]); ok {
 			f.Quads[i] = inst
+		} else {
+			f.Quads[i] = GpuInstance{}
 		}
 	}
 	f.QuadCount = len(f.Quads)
@@ -205,7 +233,7 @@ func BuildGpuFrame(scene *Scene, atlas *Atlas) GpuFrame {
 		}
 	}
 	// Fixed depths for non-quad batches from the quad cursor at batch start
-	// (upstream record_frame: quad_depth(quad_cursor, depth_scale)).
+	// (record_frame: quad_depth(quad_cursor, depth_scale)).
 	quadCursor = 0
 	for i := range f.Batches {
 		if f.Batches[i].Kind == GpuBatchQuads {
@@ -214,11 +242,10 @@ func BuildGpuFrame(scene *Scene, atlas *Atlas) GpuFrame {
 		}
 		f.Batches[i].Depth = quadDepth(uint32(quadCursor), f.DepthScale)
 	}
-	return f
 }
 
 // appendPathTiles bins one painted path into GPU tiles and appends its paint
-// entry. Returns the number of tiles added (upstream PaintedPath::new +
+// entry. Returns the number of tiles added (PaintedPath.new +
 // record_frame's tile accounting).
 func (f *GpuFrame) appendPathTiles(p PaintedPath, atlas *Atlas) int {
 	if p.Path == nil || len(p.Path.Curves) == 0 {
@@ -226,13 +253,13 @@ func (f *GpuFrame) appendPathTiles(p PaintedPath, atlas *Atlas) int {
 	}
 	// Path curves are stored in scaled (device) pixels already - the same
 	// space the CPU rasterizer and PaintedPath.Bounds use - so binning runs
-	// at scale 1 (upstream scales inside bin() because it bins logical
+	// at scale 1 (scales inside bin because it bins logical
 	// PathBuilder output).
 	binned := BinPathTiles(p.Path.Curves, p.Path.EvenOdd, 1.0)
 	if len(binned.Tiles) == 0 {
 		return 0
 	}
-	// Drop tiles entirely outside the content mask (upstream retain_visible).
+	// Drop tiles entirely outside the content mask (retain_visible).
 	mask := p.ContentMask.Bounds
 	mLeft, mTop := mask.Origin.X.AsF32(), mask.Origin.Y.AsF32()
 	mRight, mBottom := mask.Right().AsF32(), mask.Bottom().AsF32()
@@ -285,7 +312,7 @@ func buildPathPaint(p PaintedPath) PathPaintGpu {
 	return out
 }
 
-// quadDepthScale ports upstream quad_depth_scale.
+// quadDepthScale returns the per-quad depth step.
 func quadDepthScale(quadCount int) float32 {
 	denominator := quadCount
 	if denominator > (1<<24)-1 {
@@ -300,7 +327,7 @@ func quadDepthScale(quadCount int) float32 {
 	return 1.0 / float32(pow)
 }
 
-// quadDepth ports upstream quad_depth: greater = closer.
+// quadDepth returns the depth for a quad id: greater = closer.
 func quadDepth(quadID uint32, scale float32) float32 {
 	d := (float32(quadID) + 1.0) * scale
 	if d > 1.0 {
@@ -310,7 +337,7 @@ func quadDepth(quadID uint32, scale float32) float32 {
 }
 
 // IsOpaqueRectangle reports whether a quad is drawn by the opaque pre-pass
-// (upstream is_opaque_rectangle).
+// (is_opaque_rectangle).
 func isOpaqueRectangle(q Quad) bool {
 	return q.Background.Tag == gc.BackgroundTagSolid &&
 		q.Background.Solid.A >= 1.0 &&
@@ -358,7 +385,8 @@ func gpuQuad(q Quad) (GpuInstance, bool) {
 	inst[4] = rgbaRow(prepared.color0)
 	inst[5] = rgbaRow(prepared.color1)
 	inst[6] = rgbaRow(hslaToRgbaF(q.BorderColor))
-	inst[11] = [4]float32{float32(q.Background.Tag), q.Background.GradientAngleOrPatternHeight, 0, 0}
+	inst[11] = [4]float32{float32(q.Background.Tag), q.Background.GradientAngleOrPatternHeight,
+		q.BorderDashedLength, q.BorderDashedGap}
 	inst[12] = [4]float32{GpuPrimQuad, float32(q.BorderStyle), 0, 0}
 	inst[14] = [4]float32{float32(q.Background.ColorSpace),
 		q.Background.Colors[0].Percentage, q.Background.Colors[1].Percentage, 0}

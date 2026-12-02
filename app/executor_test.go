@@ -11,7 +11,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Background executor (upstream executor.rs: spawn, priorities, Task)
+// Background executor (: spawn, priorities, Task)
 // ---------------------------------------------------------------------------
 
 // gatePool saturates a fresh background executor's four workers with tasks
@@ -73,7 +73,7 @@ func TestBackgroundExecutorSpawnRuns(t *testing.T) {
 
 // TestTaskHeapOrdering verifies the queue ordering deterministically at the
 // data-structure level: higher priority first, FIFO (enqueue seq) within a
-// level (upstream PriorityQueue semantics).
+// level (PriorityQueue semantics).
 func TestTaskHeapOrdering(t *testing.T) {
 	h := &taskHeap{}
 	push := func(priority Priority, seq uint64, name string) {
@@ -189,7 +189,7 @@ func TestBackgroundTaskCancelBeforeRun(t *testing.T) {
 
 // TestBackgroundTaskCancelDuringRunCooperative cancels a RUNNING task: the
 // spawned function observes cancellation through its context (cooperative,
-// like upstream await points) and Done closes when it returns.
+// cancelling only at await points) and Done closes when it returns.
 func TestBackgroundTaskCancelDuringRunCooperative(t *testing.T) {
 	be := NewBackgroundExecutor()
 	started := make(chan struct{})
@@ -214,7 +214,7 @@ func TestBackgroundTaskCancelDuringRunCooperative(t *testing.T) {
 
 // TestBackgroundTaskDetach detaches a task and then cancels: the cancel is
 // a no-op (detached tasks cannot be cancelled from the handle), so the
-// closure still runs to completion (upstream Task::detach).
+// closure still runs to completion (Task.detach).
 func TestBackgroundTaskDetach(t *testing.T) {
 	be := NewBackgroundExecutor()
 	_, release := gatePool(t, be)
@@ -246,7 +246,7 @@ func TestBackgroundTaskDetachRunningTask(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Foreground tasks (upstream ForegroundExecutor::spawn's Task)
+// Foreground tasks (ForegroundExecutor.spawn's Task)
 // ---------------------------------------------------------------------------
 
 // TestForegroundTaskRuns verifies a spawned foreground closure runs on the

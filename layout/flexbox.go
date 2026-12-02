@@ -1,12 +1,13 @@
 package layout
 
-import "math"
+import (
+	"math"
+)
 
-// This file ports taffy's compute/flexbox.rs (v0.15) — the CSS flexbox
-// algorithm. The implementation parametrizes axes instead of branching on
-// row/column everywhere; function names track upstream
-// (compute_preliminary, determine_flex_base_size, collect_flex_lines,
-// resolve_flexible_lengths, ...).
+// This file implements the CSS flexbox algorithm. The implementation
+// parametrizes axes instead of branching on row/column everywhere; function
+// names follow the algorithm's terms (compute_preliminary,
+// determine_flex_base_size, collect_flex_lines, resolve_flexible_lengths, ...).
 
 // axis abstracts main vs cross access into sizes and edge arrays.
 type axis struct {
@@ -73,10 +74,10 @@ func (a axis) setMainDim(sd *SizeDimension, d Dimension) {
 	}
 }
 
-// horizontal edge sum (1,3 indices)
+// horizontal edge sum (1, 3 indices)
 func hSum(e [4]float32) float32 { return e[1] + e[3] }
 
-// vertical edge sum (0,2 indices)
+// vertical edge sum (0, 2 indices)
 func vSum(e [4]float32) float32 { return e[0] + e[2] }
 
 func (a axis) mainEdgeSum(e [4]float32) float32 {
@@ -111,7 +112,7 @@ type item struct {
 	posCross          float32
 	frozen            bool
 	// autoMinMain is the automatic minimum main size (CSS flexbox
-	// min-size:auto, taffy resolved_minimum_main_size): zero for scroll
+	// min-size: auto, the layout engine resolved_minimum_main_size): zero for scroll
 	// containers, the definite main size otherwise, or the subtree's
 	// min-content contribution for auto-sized containers.
 	autoMinMain float32
@@ -130,7 +131,7 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 	reverseMain := style.FlexDirection.IsReverse()
 	_ = node
 
-	// Container known dimensions resolved from style + input. Like taffy's
+	// Container known dimensions resolved from style + input. Like the layout engine's
 	// initial containing block, a root's auto width defaults to the
 	// available width; height stays content-based.
 	input = input.withRootDefaults(style)
@@ -166,49 +167,81 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 		crossInner, crossDef = innerW, wDef
 	}
 	// A stretch-measured container lays its children out in the definite
-	// available cross space instead of max-content (upstream: the
+	// available cross space instead of max-content (the
 	// stretched hypothetical cross size constrains nested layout).
 	if !crossDef && input.stretchCross {
 		if v, ok := input.available.IsDefiniteAxis(!a.mainIsWidth); ok {
 			crossInner, crossDef = v, true
 		}
 	}
-	// Fallbacks for percentage resolution: use available space when the
-	// container size is not definite.
+	// Percentage resolution: children's percent lengths resolve against the
+	// container's own content box when its size is definite (CSS: the
+	// containing block), falling back to the available space only when the
+	// axis is auto. Resolving against the raw available space while the
+	// container is narrower (a fixed-width panel inside a wider window)
+	// inflated every percentage child to the window width.
 	mainParent := mainInner
-	if v, ok := input.available.IsDefiniteAxis(a.mainIsWidth); ok {
-		mainParent = v
+	if !mainDef {
+		if v, ok := input.available.IsDefiniteAxis(a.mainIsWidth); ok {
+			mainParent = v
+		}
 	}
 	crossParent := crossInner
-	if v, ok := input.available.IsDefiniteAxis(!a.mainIsWidth); ok {
-		crossParent = v
+	if !crossDef {
+		if v, ok := input.available.IsDefiniteAxis(!a.mainIsWidth); ok {
+			crossParent = v
+		}
 	}
 
 	gapMain := a.mainDim(style.Gap).MaybeResolve(mainParent, 0)
 	gapCross := a.crossDim(style.Gap).MaybeResolve(crossParent, 0)
 
 	// ---- generate items -------------------------------------------------
+	// The item values and their pointer list come from this node's reused
+	// scratch: a full repaint lays out every flex container, and the old
+	// per-container slab and pointer slice were the single largest
+	// allocator in the frame.
 	var items []*item
-	for _, child := range t.children[node] {
-		cs := &t.styles[child]
-		if cs.Display == DisplayNone {
-			t.layouts[child] = Layout{Order: nextOrder()}
-			continue
+	if children := t.children[node]; len(children) > 0 {
+		slab := scratchFor(&t.itemSlab, int(node), len(children))
+		ptrs := scratchFor(&t.itemPtrs, int(node), len(children))[:0]
+		slot := 0
+		for _, child := range children {
+			cs := &t.styles[child]
+			if cs.Display == DisplayNone {
+				t.layouts[child] = Layout{Order: nextOrder()}
+				continue
+			}
+			if cs.Position == PositionAbsolute {
+				continue // handled after in-flow layout
+			}
+			it := &slab[slot]
+			slot++
+			*it = item{node: child, style: cs}
+			it.margin = cs.Margin.Resolve(containerW)
+			it.border = cs.Border.Resolve(containerW)
+			it.padding = cs.Padding.Resolve(containerW)
+			ptrs = append(ptrs, it)
 		}
-		if cs.Position == PositionAbsolute {
-			continue // handled after in-flow layout
-		}
-		it := &item{node: child, style: cs}
-		it.margin = cs.Margin.Resolve(containerW)
-		it.border = cs.Border.Resolve(containerW)
-		it.padding = cs.Padding.Resolve(containerW)
-		items = append(items, it)
+		items = ptrs
 	}
 
 	// ---- determine_flex_base_size + hypothetical main size --------------
 	for _, it := range items {
 		cs := it.style
 		basis, ok := cs.FlexBasis.Resolve(mainParent)
+		// CSS flexbox: a percentage flex-basis against an indefinite main
+		// size resolves to `content`, not to the enclosing block's size.
+		// The parent's mainParent is only a fallback resolution base, so when
+		// this container's own main axis is auto a `flex: 1` item (basis 0%)
+		// contributed zero height: an auto-height column holding a growing
+		// child collapsed, and the child's content overflowed and overlapped
+		// the next row (Tabs content, Message bodies).
+		if ok && !mainDef {
+			if cs.FlexBasis.IsPercent() {
+				ok = false
+			}
+		}
 		if !ok {
 			if d, isDef := a.mainDim(cs.Size).Resolve(mainParent); isDef {
 				basis, ok = d, true
@@ -218,11 +251,11 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 			// Content sizing.
 			basis = t.contentSize(it.node, cs, a, mainParent, crossInner, crossDef, input)
 		}
-		// taffy resolved_minimum_main_size (condensed): an explicit min
+		// the layout engine resolved_minimum_main_size (condensed): an explicit min
 		// wins; otherwise scroll containers along the main axis have an
 		// automatic minimum of zero, and other items never shrink below
 		// their min-content contribution clamped by a definite main
-		// size (CSS flexbox min-size:auto). Without it the tree list's
+		// size (CSS flexbox min-size: auto). Without it the tree list's
 		// content height inflates the workspace row's flex basis and
 		// the shrink phase collapses every fixed-height chrome bar
 		// (menu/tab/status) instead of only the scrollable area.
@@ -236,11 +269,21 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 	}
 
 	// ---- collect_flex_lines (greedy) ------------------------------------
-	lines := collectFlexLines(items, style.FlexWrap, gapMain, mainInner, mainDef, a)
+	// The overwhelmingly common no-wrap case uses a stack line that
+	// references the item slice directly; wrapping returns nil so that
+	// nothing is allocated here either.
+	var singleLine flexLine
+	var singleLineBuf [1]*flexLine
+	lines := t.collectFlexLines(node, items, style.FlexWrap, gapMain, mainInner, mainDef, a)
+	if lines == nil {
+		singleLine.items = items
+		singleLineBuf[0] = &singleLine
+		lines = singleLineBuf[:]
+	}
 
 	// ---- resolve_flexible_lengths ---------------------------------------
 	// Children of a SCROLL container do not flex along the scrollable axis
-	// (taffy lays them out at their content size; they overflow and scroll).
+	// (the layout engine lays them out at their content size; they overflow and scroll).
 	// OverflowHidden does not count: a hidden-overflow container flexes its
 	// children normally and clips whatever spills (the editor wrapper fills
 	// and centers its child inside a fixed pane).
@@ -288,7 +331,7 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 			// leaving the item wider than the container by exactly
 			// the margins (menu rows with Mx(4) overflowed their
 			// panel and clipped the right-aligned shortcut text).
-			// Taffy sizes lines with content-based hypotheticals
+			// Flex layout sizes lines with content-based hypotheticals
 			// and applies the stretch in alignment; here the fill
 			// is the item's whole outer contribution. The condition
 			// mirrors the stretchCross branch exactly.
@@ -302,7 +345,6 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 			}
 		}
 	}
-
 	if !crossDef {
 		crossInner = 0
 		for _, line := range lines {
@@ -315,7 +357,6 @@ func (t *Tree) computeFlexbox(node Node, style *Style, input layoutInput) layout
 			a.crossDim(style.MinSize).MaybeResolve(crossParent, 0),
 			a.crossDim(style.MaxSize).ResolveLoose(crossParent))
 	}
-
 	// ---- align_content ---------------------------------------------------
 	alignContent := AlignContentStretch
 	if style.AlignContent != nil {
@@ -506,13 +547,15 @@ func resolveContainerAxis(input layoutInput, sizeD, minD, maxD Dimension, isWidt
 	if sd, ok := sizeD.Resolve(parent); ok {
 		v, def = sd, true
 	}
-	if kd, ok := func() (float32, bool) {
-		if isWidth {
-			return input.known.Width.Resolve(parent)
-		}
-		return input.known.Height.Resolve(parent)
-	}(); ok {
-		v, def = kd, true
+	var knownV float32
+	var knownDef bool
+	if isWidth {
+		knownV, knownDef = input.known.Width.Resolve(parent)
+	} else {
+		knownV, knownDef = input.known.Height.Resolve(parent)
+	}
+	if knownDef {
+		v, def = knownV, true
 	}
 	if def {
 		v = clampInto(v, minD.MaybeResolve(parent, 0), maxD.ResolveLoose(parent))
@@ -523,7 +566,7 @@ func resolveContainerAxis(input layoutInput, sizeD, minD, maxD Dimension, isWidt
 // contentSize computes the content-based main size of an auto item.
 func (t *Tree) contentSize(node Node, style *Style, a axis, mainParent, crossInner float32, crossDef bool, input layoutInput) float32 {
 	// Leaves with measure functions.
-	if t.measure[node] != nil && len(t.children[node]) == 0 {
+	if t.hasMeasure(node) {
 		avail := input.available
 		known := SizeDimension{Width: AutoDimension(), Height: AutoDimension()}
 		if crossDef {
@@ -550,11 +593,20 @@ func (t *Tree) contentSize(node Node, style *Style, a axis, mainParent, crossInn
 		available:   MaxContentAvailable(),
 		parentStyle: style,
 	}
-	if crossDef && a.crossDim(style.Size).IsAuto() {
-		if a.mainIsWidth {
-			sub.known.Height = LengthDimension(crossInner)
-		} else {
-			sub.known.Width = LengthDimension(crossInner)
+	// Hand the measurement a definite cross axis (the parent's cross space)
+	// so percentage-sized children — a full-width frame, a 50% column —
+	// resolve against the container instead of the infinite max-content
+	// width. Without it a full-width subtree measured at max-content never
+	// wraps, its flex basis froze one line tall, and the frame box (and every
+	// wrapped line inside it) spilled past the section.
+	if crossDef {
+		sub.available = MaxMainDefiniteCrossAvailable(a.mainIsWidth, crossInner)
+		if a.crossDim(style.Size).IsAuto() {
+			if a.mainIsWidth {
+				sub.known.Height = LengthDimension(crossInner)
+			} else {
+				sub.known.Width = LengthDimension(crossInner)
+			}
 		}
 	}
 	sub.forceRelative = true
@@ -563,7 +615,7 @@ func (t *Tree) contentSize(node Node, style *Style, a axis, mainParent, crossInn
 }
 
 // automaticMinMainSize is the automatic minimum size of a flex item along
-// the main axis (CSS flexbox min-size:auto, taffy
+// the main axis (CSS flexbox min-size: auto, the layout engine
 // resolved_minimum_main_size): scroll containers (hidden or scroll overflow
 // on the main axis) contribute zero, and other items contribute their
 // min-content size capped by a definite main size and floored by the
@@ -593,14 +645,19 @@ func (t *Tree) automaticMinMainSize(node Node, cs *Style, a axis, mainParent, cr
 }
 
 // minContentMainSize estimates the node's min-content contribution along the
-// main axis, excluding the node's own padding/border (taffy measures with
-// Size::MIN_CONTENT): measured leaves report their measurement, and nowrap
-// containers sum their in-flow children's automatic minimums. Wrapping lists
-// never reach this walk — their scroll container ancestors short-circuit to
-// zero above.
+// main axis, excluding the node's own padding/border (the layout engine measures with
+// Size.MIN_CONTENT): measured leaves report their measurement, and
+// containers aggregate their in-flow children along the axis that matches
+// their own layout direction — summing (plus gaps) along their main axis and
+// taking the maximum along their cross axis.
+//
+// The previous implementation always summed, adding gaps along the cross axis
+// too. A gallery row of seven buttons therefore reported (n-1)*gap of
+// min-content height, and the column that held it inflated every row to the
+// sum of its gaps instead of its tallest child.
 func (t *Tree) minContentMainSize(node Node, cs *Style, a axis, mainParent, crossInner float32, crossDef bool, input layoutInput) float32 {
 	if len(t.children[node]) == 0 {
-		if t.measure[node] == nil {
+		if !t.hasMeasure(node) {
 			return 0
 		}
 		known := SizeDimension{Width: AutoDimension(), Height: AutoDimension()}
@@ -614,11 +671,17 @@ func (t *Tree) minContentMainSize(node Node, cs *Style, a axis, mainParent, cros
 		res := t.runMeasure(node, known, input.available)
 		return a.main(res)
 	}
-	// Container: gaps + in-flow children's automatic minimums (border-box
-	// definite child sizes already include their own edges). Children
-	// resolve percentages against this container's available main size
-	// (mainParent); auto-sized containers pass it through unchanged.
-	gap := a.mainDim(cs.Gap).MaybeResolve(mainParent, 0)
+	// The container's own main axis. Flex rows run horizontally; columns and
+	// non-flex boxes stack vertically. Grids keep the legacy summing walk.
+	containerMainIsWidth := false
+	if cs.Display == DisplayFlex {
+		containerMainIsWidth = cs.FlexDirection.IsRow()
+	}
+	sumAxis := containerMainIsWidth == a.mainIsWidth
+	gap := float32(0)
+	if sumAxis {
+		gap = a.mainDim(cs.Gap).MaybeResolve(mainParent, 0)
+	}
 	total := float32(0)
 	n := 0
 	for _, ch := range t.children[node] {
@@ -630,10 +693,15 @@ func (t *Tree) minContentMainSize(node Node, cs *Style, a axis, mainParent, cros
 		if _, ok := a.mainDim(chs.Size).Resolve(mainParent); !ok {
 			contrib += a.mainEdgeSum(chs.Padding.Resolve(0)) + a.mainEdgeSum(chs.Border.Resolve(0))
 		}
-		total += contrib + a.mainEdgeSum(chs.Margin.Resolve(0))
+		contrib += a.mainEdgeSum(chs.Margin.Resolve(0))
+		if sumAxis {
+			total += contrib
+		} else if contrib > total {
+			total = contrib
+		}
 		n++
 	}
-	if n > 1 {
+	if sumAxis && n > 1 {
 		total += gap * float32(n-1)
 	}
 	return total
@@ -646,14 +714,21 @@ func (t *Tree) minContentMainSize(node Node, cs *Style, a axis, mainParent, cros
 // Measure closures are pure functions of (node, known, available) within a
 // pass, so the memo is safe; ComputeLayout clears it.
 func (t *Tree) runMeasure(node Node, known SizeDimension, available AvailableSpace) SizeResult {
-	if t.measure[node] == nil {
+	measure := t.measure[node]
+	m := t.measureI[node]
+	if measure == nil && m == nil {
 		return SizeResult{}
 	}
 	key := measureKey{node: node, known: known, avail: available}
 	if r, ok := t.measureCache[key]; ok {
 		return r
 	}
-	r := t.measure[node](known, available)
+	var r SizeResult
+	if m != nil {
+		r = m.Measure(known, available)
+	} else {
+		r = measure(known, available)
+	}
 	res := SizeResult{Width: r.Width, Height: r.Height}
 	t.measureCache[key] = res
 	return res
@@ -662,12 +737,21 @@ func (t *Tree) runMeasure(node Node, known SizeDimension, available AvailableSpa
 // hypotheticalCrossSize computes the item's inner cross size.
 func (t *Tree) hypotheticalCrossSize(it *item, a axis, crossInner float32, crossDef bool, crossParent float32, input layoutInput, align AlignItems) float32 {
 	cs := it.style
-	if v, ok := a.crossDim(cs.Size).Resolve(crossParent); ok {
-		return clampInto(v, a.crossDim(cs.MinSize).MaybeResolve(crossParent, 0), a.crossDim(cs.MaxSize).ResolveLoose(crossParent))
+	// A percentage cross size against an indefinite cross axis behaves as
+	// auto (CSS: the containing block height is auto). For a row that means a
+	// `height: 100%` child no longer resolves against the enclosing page
+	// height, which inflated 3px accent bars to ~65px and pushed rows out of
+	// their frames. Percentage widths in a column still resolve, since a
+	// block's auto width is definite-ish (it fills the parent).
+	percentCross := a.crossDim(cs.Size).IsPercent()
+	if !(percentCross && !crossDef && a.mainIsWidth) {
+		if v, ok := a.crossDim(cs.Size).Resolve(crossParent); ok {
+			return clampInto(v, a.crossDim(cs.MinSize).MaybeResolve(crossParent, 0), a.crossDim(cs.MaxSize).ResolveLoose(crossParent))
+		}
 	}
 	// Auto: content size (stretch is applied during alignment).
-	if t.measure[it.node] != nil && len(t.children[it.node]) == 0 {
-		// Upstream determine_hypothetical_cross_size: the item is measured with
+	if t.hasMeasure(it.node) {
+		// The implementation determine_hypothetical_cross_size: the item is measured with
 		// its (resolved) main-axis target size as a known dimension and the
 		// container's available space, whose definite cross axis caps items
 		// like virtualized lists (desired height > viewport).
@@ -706,7 +790,7 @@ func (t *Tree) hypotheticalCrossSize(it *item, a axis, crossInner float32, cross
 			sub.known.Height = LengthDimension(it.targetMain)
 		}
 		// Containers are measured with the container's cross availability
-		// (upstream child_available_cross), so nested scroll containers cap
+		// (child_available_cross), so nested scroll containers cap
 		// the same way leaves do.
 		if crossDef {
 			// Keep the main axis max-content while the cross is
@@ -723,7 +807,7 @@ func (t *Tree) hypotheticalCrossSize(it *item, a axis, crossInner float32, cross
 		}
 		// A stretch-aligned item with an auto cross size fills the parent's
 		// definite cross space; its own children must lay out in that space
-		// rather than at max-content (upstream stretched measurements
+		// rather than at max-content (stretched measurements
 		// constrain the subtree — without it a wide leaf inflates every
 		// auto-sized ancestor and pushes chrome off-screen).
 		if crossDef && align.Resolve(false) == AlignStretch &&
@@ -747,36 +831,41 @@ func (t *Tree) hypotheticalCrossSize(it *item, a axis, crossInner float32, cross
 	return 0
 }
 
-func collectFlexLines(items []*item, wrap FlexWrap, gap, mainInner float32, mainDef bool, a axis) []*flexLine {
+// collectFlexLines splits items into wrapped lines. It returns nil when no
+// wrapping can happen (no-wrap, or an indefinite main size): the caller then
+// uses a single stack-allocated line over the same item slice. Wrapped lines
+// are contiguous ranges of items, so the old per-line item copies are gone;
+// both lists come from the node's reusable scratch.
+func (t *Tree) collectFlexLines(node Node, items []*item, wrap FlexWrap, gap, mainInner float32, mainDef bool, a axis) []*flexLine {
 	if wrap == FlexNoWrap || !mainDef {
-		return []*flexLine{{items: append([]*item(nil), items...)}}
+		return nil
 	}
-	var lines []*flexLine
-	var current []*item
+	// At most one line per item, so the capacity makes the pointers below
+	// stable (append never reallocates) and the counts exact enough.
+	n := len(items) + 1
+	lineBuf := scratchFor(&t.flexLineSlab, int(node), n)[:0]
+	lines := scratchFor(&t.flexLinePtrs, int(node), n)[:0]
+	start := 0
 	currentLen := float32(0)
-	for _, it := range items {
+	for i, it := range items {
 		outer := it.outerMain(a)
-		if len(current) > 0 && currentLen+gap+outer > mainInner {
-			lines = append(lines, &flexLine{items: current})
-			current = nil
+		if i > start && currentLen+gap+outer > mainInner {
+			lineBuf = append(lineBuf, flexLine{items: items[start:i]})
+			lines = append(lines, &lineBuf[len(lineBuf)-1])
+			start = i
 			currentLen = 0
 		}
-		if len(current) > 0 {
+		if i > start {
 			currentLen += gap
 		}
-		current = append(current, it)
 		currentLen += outer
 	}
-	if len(current) > 0 {
-		lines = append(lines, &flexLine{items: current})
-	}
-	if len(lines) == 0 {
-		lines = []*flexLine{{}}
-	}
+	lineBuf = append(lineBuf, flexLine{items: items[start:]})
+	lines = append(lines, &lineBuf[len(lineBuf)-1])
 	return lines
 }
 
-// resolveFlexibleLengths ports taffy's frozen-item loop (CSS flexbox
+// resolveFlexibleLengths implements the layout engine's frozen-item loop (CSS flexbox
 // section 9.7). scrollableMain disables grow/shrink (scroll-container
 // children overflow instead).
 func resolveFlexibleLengths(line *flexLine, a axis, gap, mainInner float32, mainDef, scrollableMain bool) {

@@ -13,7 +13,7 @@ import (
 // TestShaderCallArities statically audits gpuShaderSource. D3DCompile only
 // runs on Windows at runtime, so a broken call (a missing argument after a
 // refactor, a typo'd helper name) is otherwise noticed only when the renderer
-// logs "Direct3D 11 unavailable ... using software rendering" on the user's
+// logs "Direct3D 11 unavailable... using software rendering" on the user's
 // machine. This test parses the HLSL the same way a compiler front-end would:
 // every call to a user-defined function must pass the declared number of
 // arguments, and every called identifier must resolve to a definition or a
@@ -28,7 +28,7 @@ func TestShaderCallArities(t *testing.T) {
 	// Collect user function definitions: "type name(params) {", possibly
 	// multi-line and possibly preceded by "static"; pixel-shader entry
 	// points carry a semantic between ")" and "{"
-	// (float4 psMain(PSIn input) : SV_Target {).
+	// (float4 psMain(PSIn input): SV_Target {).
 	type fnDef struct {
 		args      int
 		line      int
@@ -55,7 +55,7 @@ func TestShaderCallArities(t *testing.T) {
 	}
 
 	known := map[string]bool{
-		// " : register(t0)" resource bindings look like calls.
+		// ": register(t0)" resource bindings look like calls.
 		"register": true,
 	}
 	for _, intrinsic := range strings.Fields(`abs acos all any asin atan atan2 ceil clamp
@@ -200,4 +200,24 @@ func countHLSLTopLevelCommas(s string) int {
 
 func isWordByte(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// TestPathTileBackdropSeedsBothRays guards a implemented-semantics bug that no
+// arity check can see: this implementation initializes both ray windings from the tile's
+// backdrop with `float2 winding = float(tile.backdrop)`. Seeding only the
+// leftward ray (the y component left at zero) under-counts coverage on every
+// diagonal edge, which shows up on a real GPU as stair-stepped wedges,
+// notches in radial fills and dashed-looking line strokes.
+func TestPathTileBackdropSeedsBothRays(t *testing.T) {
+	code := stripHLSLComments(gpuShaderSource)
+	normalized := strings.Join(strings.Fields(code), " ")
+	want := "float2 winding = float2(float(int(tile.header.w)), float(int(tile.header.w)));"
+	if !strings.Contains(normalized, want) {
+		t.Fatalf("psPathTile must seed both winding rays from the tile backdrop "+
+			"float2 winding = float(tile.backdrop); expected %q", want)
+	}
+	if strings.Contains(normalized, "float2(float(int(tile.header.w)), 0.0)") {
+		t.Fatal("psPathTile seeds only the leftward winding ray; the upward ray must " +
+			"also start at the tile backdrop")
+	}
 }

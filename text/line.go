@@ -39,8 +39,8 @@ func (l *LineLayout) glyphRTL(ix int) bool {
 }
 
 // caretBoundary is one caret slot: a visual x and the logical byte index
-// the caret takes there (upstream line_layout's index↔pixel maps are
-// bidi-aware; this port derives them from the visual glyph walk).
+// the caret takes there (line-layout index↔pixel maps are
+// bidi-aware; this implementation derives them from the visual glyph walk).
 type caretBoundary struct {
 	x     float32
 	index int
@@ -90,7 +90,7 @@ func (l *LineLayout) caretBoundaries() []caretBoundary {
 }
 
 // IndexForX returns the byte offset of the glyph at or before x; ok=false
-// when x is past the end (upstream index_for_x). Bidi-aware: the visual
+// when x is past the end (index_for_x). Bidi-aware: the visual
 // boundary walk replaces the logical-order scan on reordered lines.
 func (l *LineLayout) IndexForX(x geometry.Pixels) (int, bool) {
 	if x.AsF32() >= l.Width.AsF32() {
@@ -119,7 +119,7 @@ func (l *LineLayout) IndexForX(x geometry.Pixels) (int, bool) {
 	return result, true
 }
 
-// ClosestIndexForX returns the nearest byte offset to x (upstream
+// ClosestIndexForX returns the nearest byte offset to x (
 // closest_index_for_x). Bidi-aware: nearest caret slot in visual space.
 func (l *LineLayout) ClosestIndexForX(x geometry.Pixels) int {
 	if l.BidiSegments == nil {
@@ -149,7 +149,7 @@ func (l *LineLayout) ClosestIndexForX(x geometry.Pixels) int {
 	bestDist := absF32(x.AsF32() - bs[len(bs)-1].x)
 	for i := len(bs) - 2; i >= 0; i-- {
 		d := absF32(x.AsF32() - bs[i].x)
-		if d <= bestDist { // ties prefer the left slot (upstream tie behavior)
+		if d <= bestDist { // ties prefer the left slot (tie behavior)
 			best = bs[i].index
 			bestDist = d
 		}
@@ -165,7 +165,7 @@ func absF32(v float32) float32 {
 }
 
 // XForIndex returns the x of the first glyph at or after the byte index
-// (upstream x_for_index). Bidi-aware: the visually-leftmost slot carrying
+// (x_for_index). Bidi-aware: the visually-leftmost slot carrying
 // the index, else the leftmost glyph at or after it.
 func (l *LineLayout) XForIndex(index int) geometry.Pixels {
 	if l.BidiSegments == nil {
@@ -206,7 +206,7 @@ func (l *LineLayout) FontIDForIndex(index int) (FontID, bool) {
 }
 
 // SplitAt splits the layout at a byte index, shifting positions and
-// rebasing indices in the right half (upstream LineLayout::split_at).
+// rebasing indices in the right half (LineLayout.split_at).
 func (l *LineLayout) SplitAt(byteIndex int) (LineLayout, LineLayout) {
 	xOffset := l.XForIndex(byteIndex)
 	var left, right LineLayout
@@ -240,20 +240,20 @@ func (l *LineLayout) SplitAt(byteIndex int) (LineLayout, LineLayout) {
 	return left, right
 }
 
-// WrapBoundary marks where a wrapped line begins (upstream WrapBoundary).
+// WrapBoundary marks where a wrapped line begins (WrapBoundary).
 type WrapBoundary struct {
 	RunIx   int
 	GlyphIx int
 }
 
-// WrappedLineLayout is a line plus its wrap boundaries (upstream
+// WrappedLineLayout is a line plus its wrap boundaries (
 // WrappedLineLayout).
 type WrappedLineLayout struct {
 	Unwrapped      *LineLayout
 	WrapBoundaries []WrapBoundary
 	WrapWidth      *geometry.Pixels
 	// Indent is the pixel width reserved at the start of every continuation
-	// row (upstream IndentAdjustment::SameIndent): continuation rows align
+	// row (IndentAdjustment.SameIndent): continuation rows align
 	// under the first row's leading whitespace.
 	Indent float32
 }
@@ -304,7 +304,7 @@ func (w *WrappedLineLayout) Size(lineHeight geometry.Pixels) geometry.Size[geome
 }
 
 // IndexForPosition maps a point to a byte index; err returns the clamped
-// boundary index (upstream index_for_position).
+// boundary index (index_for_position).
 func (w *WrappedLineLayout) IndexForPosition(pos geometry.Point[geometry.Pixels], lineHeight geometry.Pixels) (int, int, bool) {
 	wrappedIx := int(pos.Y.AsF32() / lineHeight.AsF32())
 	if wrappedIx < 0 {
@@ -384,9 +384,9 @@ func glyphAt(l *LineLayout, runIx, glyphIx int) ShapedGlyph {
 	return ShapedGlyph{}
 }
 
-// ComputeWrapBoundaries is the exact port of upstream
-// LineLayoutCache::compute_wrap_boundaries: walk glyph indices (deduped by
-// cluster), track break-opportunity candidates, and wrap when a row
+// ComputeWrapBoundaries computes wrap boundaries by walking glyph indices
+// (deduped by cluster), tracking break-opportunity candidates and wrapping
+// when a row grows past the width.
 // exceeds the width.
 func (w *WrappedLineLayout) ComputeWrapBoundaries(text string, wrapWidth geometry.Pixels, maxLines int) []WrapBoundary {
 	l := w.Unwrapped
@@ -427,7 +427,7 @@ func (w *WrappedLineLayout) ComputeWrapBoundaries(text string, wrapWidth geometr
 	lastBoundary := WrapBoundary{RunIx: 0, GlyphIx: 0}
 	lastBoundaryX := float32(0)
 
-	// Indent adjustment (upstream IndentAdjustment::SameIndent): the width
+	// Indent adjustment (IndentAdjustment.SameIndent): the width
 	// of the leading whitespace carries over to continuation rows, which
 	// align under it. Capped at half the wrap width so pathological
 	// indents cannot squeeze the continuation rows to nothing.
@@ -483,7 +483,7 @@ func (w *WrappedLineLayout) ComputeWrapBoundaries(text string, wrapWidth geometr
 				if currentSegment != -1 {
 					// Every segment start is a break
 					// opportunity; keep the most recent
-					// one (upstream wraps at the last
+					// one (wraps at the last
 					// candidate before the overflow).
 					lastCandidate = &glyphs[i]
 				}

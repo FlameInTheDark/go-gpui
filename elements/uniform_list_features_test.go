@@ -17,8 +17,8 @@ func openUniformWindow(t *testing.T, width, height float32, build func(w *gpui.W
 }
 
 // TestUniformListScrollToCenter verifies ScrollToStrategy(Center) places the
-// item in the middle of the viewport (upstream scroll_to_item with
-// ScrollStrategy::Center): a 50-item list of 20px rows in a 100px viewport,
+// item in the middle of the viewport (scroll_to_item with
+// ScrollStrategy.Center): a 50-item list of 20px rows in a 100px viewport,
 // centered on item 25 (top 500px), scrolls so the viewport spans
 // [450, 550).
 func TestUniformListScrollToCenter(t *testing.T) {
@@ -44,7 +44,7 @@ func TestUniformListScrollToCenter(t *testing.T) {
 }
 
 // TestUniformListScrollToNearestScrollsOnlyWhenHidden verifies Nearest does
-// nothing when the item is visible (upstream ScrollStrategy::Nearest).
+// nothing when the item is visible (ScrollStrategy.Nearest).
 func TestUniformListScrollToNearestScrollsOnlyWhenHidden(t *testing.T) {
 	var list *UniformList
 	win, _ := openUniformWindow(t, 200, 100, func(w *gpui.Window) gpui.Element {
@@ -90,7 +90,7 @@ func (stickyHeader) Compute(visibleRange [2]int, bounds geometry.Bounds[geometry
 }
 
 // TestUniformListDecorationPaintsOverItems verifies decorations paint above
-// the items and clip to the list bounds (upstream
+// the items and clip to the list bounds (
 // frame_state.decorations).
 func TestUniformListDecorationPaintsOverItems(t *testing.T) {
 	var list *UniformList
@@ -125,7 +125,7 @@ func TestUniformListDecorationPaintsOverItems(t *testing.T) {
 
 // TestUniformListYFlipped verifies the y-flipped rendering: the first
 // visible row shows the LAST logical item, and the flipped scroll places
-// logical item 0 at the top of the viewport (upstream y_flipped).
+// logical item 0 at the top of the viewport (y_flipped).
 func TestUniformListYFlipped(t *testing.T) {
 	rendered := map[int]int{} // logical item -> paint count
 	var list *UniformList

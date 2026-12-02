@@ -12,8 +12,8 @@ import (
 	"github.com/FlameInTheDark/go-gpui/text"
 )
 
-// Application wires a platform, an App and window creation (upstream
-// Application + App::open_window). It is the entry point for programs that
+// Application wires a platform, an App and window creation (
+// Application + App.open_window). It is the entry point for programs that
 // need more than [github.com/FlameInTheDark/go-gpui.Run]: several windows,
 // an explicit or headless platform, or typed views.
 //
@@ -83,7 +83,7 @@ func (h WindowHandle[T]) Update(a *Application, f func(view *T, w *Window, cx *a
 	})
 }
 
-// viewElement adapts a Render entity into an Element (upstream ViewElement).
+// viewElement adapts a Render entity into an Element (ViewElement).
 type viewElement struct {
 	view      app.EntityID
 	child     Element
@@ -208,7 +208,7 @@ func OpenViewWith[T any](a *Application, opts platform.WindowOptions, build func
 		OnMoved:        func() {},
 		OnShouldClose:  func() bool { return true },
 		OnClose: func() {
-			// Closing the last window quits the event loop (upstream
+			// Closing the last window quits the event loop (
 			// exits when the final window is released).
 			if n := atomic.AddInt32(&a.openWindows, -1); n <= 0 {
 				a.Platform.Quit()
@@ -228,6 +228,18 @@ func OpenViewWith[T any](a *Application, opts platform.WindowOptions, build func
 	w = NewWindow(a.App, pw, a.Text)
 	w.PushTextStyleBase(style.DefaultTextStyle())
 
+	// Frame pacing for idle animations: this implementation relies on the platform
+	// frame source (the Windows backend re-invalidates every window on each
+	// vsync) so window.refresh/on_next_frame redraw without input. The
+	// implementation drives that loop through the platform dispatcher, so install it
+	// on backends that actually own an asynchronous event loop. Headless
+	// backends dispatch inline and stay caller-driven (tests/benchmarks call
+	// Draw explicitly), which also keeps them deterministic.
+	if loop, ok := a.Platform.(platform.EventLoopBackend); ok && loop.RunsEventLoop() {
+		app.SetMainThreadDispatcher(a.Platform.DispatchOnMainThread)
+		w.SetMainThreadDispatch(a.Platform.DispatchOnMainThread)
+	}
+
 	// Build the root view inside an update so EntityCreated observers fire.
 	var view app.Entity[T]
 	a.App.Update(func(cx *app.App) {
@@ -236,7 +248,7 @@ func OpenViewWith[T any](a *Application, opts platform.WindowOptions, build func
 		})
 	})
 
-	// The root produces a fresh element tree each frame (upstream ViewElement).
+	// The root produces a fresh element tree each frame (ViewElement).
 	w.SetRootView(view.ID(), func(w *Window, cx *app.App) Element {
 		var el Element
 		view.Update(cx, func(v *T, vcx *app.Context[T]) any {
@@ -250,7 +262,7 @@ func OpenViewWith[T any](a *Application, opts platform.WindowOptions, build func
 	// backend's initial OnResize fired before w existed (see above).
 	w.SetScaleFactor(pw.ScaleFactor())
 
-	// Initial draw (upstream draws once before returning).
+	// Initial draw (draws once before returning).
 	w.Draw()
 
 	return WindowHandle[T]{View: view, Window: w}, nil

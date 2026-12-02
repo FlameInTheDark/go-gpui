@@ -6,9 +6,9 @@ import (
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
 
-// PathBuilder builds Paths with SVG semantics, ported from gpui's
-// path_builder.rs (which wraps lyon). Curves are split into xy-monotone
-// quadratic segments oriented downward, exactly like the upstream Outline.
+// PathBuilder builds Paths with SVG semantics (wrapping the path tessellator).
+// Curves are split into xy-monotone quadratic segments oriented downward, like
+// the outline.
 type PathBuilder struct {
 	curves    []PathCurve
 	start     *geometry.Point[float32]
@@ -58,7 +58,7 @@ func (b *PathBuilder) LineTo(p geometry.Point[float32]) {
 		return
 	}
 	if p.X == b.last.X && p.Y == b.last.Y {
-		return // skip duplicate points like upstream
+		return // skip duplicate points
 	}
 	b.pushQuad(b.last, p, p)
 	b.last = p
@@ -72,7 +72,7 @@ func (b *PathBuilder) lineTo(p geometry.Point[float32]) {
 	b.last = p
 }
 
-// QuadTo appends a quadratic bezier from the current point through ctrl to to.
+// QuadTo appends a quadratic bezier from the current point through ctrl to.
 func (b *PathBuilder) QuadTo(ctrl, to geometry.Point[float32]) {
 	if !finite(ctrl) || !finite(to) {
 		b.nonFinite = true
@@ -82,7 +82,7 @@ func (b *PathBuilder) QuadTo(ctrl, to geometry.Point[float32]) {
 		b.MoveTo(to)
 		return
 	}
-	// Clamp control point into the endpoint box (upstream behavior).
+	// Clamp control point into the endpoint box (behavior).
 	c := ctrl
 	if c.X < minf(b.last.X, to.X) {
 		c.X = minf(b.last.X, to.X)
@@ -188,7 +188,7 @@ func (b *PathBuilder) CubicTo(ctrl1, ctrl2, to geometry.Point[float32]) {
 		b.MoveTo(to)
 		return
 	}
-	// Flatten with adaptive subdivision at 0.25px tolerance (upstream).
+	// Flatten with adaptive subdivision at 0.25px tolerance.
 	b.flattenCubic(b.last, ctrl1, ctrl2, to, 0)
 	b.last = to
 }
@@ -311,35 +311,42 @@ func (b *PathBuilder) AddPolygon(points []geometry.Point[float32], closed bool) 
 	}
 }
 
-// AddCircle appends a circle as four quadratics.
+// bezierKappa is the cubic control-point distance (4/3*(sqrt(2)-1)) that
+// approximates a quarter circle. One cubic per quadrant keeps small icons
+// round: quadratic-only approximations flatten into hexagon-like contours.
+const bezierKappa = float32(0.5522847498307936)
+
+// AddCircle appends a circle as four cubic quadrants.
 func (b *PathBuilder) AddCircle(center geometry.Point[float32], radius float32) {
-	k := float32(0.5522847498307936) // 4/3 * (sqrt(2)-1)
-	r := radius
-	b.MoveTo(geometry.Point[float32]{X: center.X - r, Y: center.Y})
-	b.QuadTo(geometry.Point[float32]{X: center.X - r, Y: center.Y - r*k}, geometry.Point[float32]{X: center.X - r*k, Y: center.Y - r})
-	b.QuadTo(geometry.Point[float32]{X: center.X, Y: center.Y - 2*r*k*0}, geometry.Point[float32]{X: center.X + r*k, Y: center.Y - r})
-	b.QuadTo(geometry.Point[float32]{X: center.X + r, Y: center.Y - r*k*0}, geometry.Point[float32]{X: center.X + r, Y: center.Y})
-	b.QuadTo(geometry.Point[float32]{X: center.X + r, Y: center.Y + r*k*0}, geometry.Point[float32]{X: center.X + r*k, Y: center.Y + r})
-	b.QuadTo(geometry.Point[float32]{X: center.X, Y: center.Y + 2*r*k*0}, geometry.Point[float32]{X: center.X - r*k, Y: center.Y + r})
-	b.QuadTo(geometry.Point[float32]{X: center.X - r, Y: center.Y + r*k*0}, geometry.Point[float32]{X: center.X - r, Y: center.Y})
-	b.Close()
+	b.AddEllipse(center, radius, radius)
 }
 
-// AddEllipse appends an axis-aligned ellipse.
+// AddEllipse appends an axis-aligned ellipse as four cubic quadrants.
 func (b *PathBuilder) AddEllipse(center geometry.Point[float32], rx, ry float32) {
-	k := float32(0.5522847498307936)
-	b.MoveTo(geometry.Point[float32]{X: center.X - rx, Y: center.Y})
-	b.QuadTo(geometry.Point[float32]{X: center.X - rx, Y: center.Y - ry*k}, geometry.Point[float32]{X: center.X - rx*k, Y: center.Y - ry})
-	b.QuadTo(geometry.Point[float32]{X: center.X, Y: center.Y - 2*ry*k*0}, geometry.Point[float32]{X: center.X + rx*k, Y: center.Y - ry})
-	b.QuadTo(geometry.Point[float32]{X: center.X + rx, Y: center.Y - ry*k*0}, geometry.Point[float32]{X: center.X + rx, Y: center.Y})
-	b.QuadTo(geometry.Point[float32]{X: center.X + rx, Y: center.Y + ry*k*0}, geometry.Point[float32]{X: center.X + rx*k, Y: center.Y + ry})
-	b.QuadTo(geometry.Point[float32]{X: center.X, Y: center.Y + 2*ry*k*0}, geometry.Point[float32]{X: center.X - rx*k, Y: center.Y + ry})
-	b.QuadTo(geometry.Point[float32]{X: center.X - rx, Y: center.Y + ry*k*0}, geometry.Point[float32]{X: center.X - rx, Y: center.Y})
+	kx, ky := rx*bezierKappa, ry*bezierKappa
+	cx, cy := center.X, center.Y
+	b.MoveTo(geometry.Point[float32]{X: cx + rx, Y: cy})
+	b.CubicTo(
+		geometry.Point[float32]{X: cx + rx, Y: cy + ky},
+		geometry.Point[float32]{X: cx + kx, Y: cy + ry},
+		geometry.Point[float32]{X: cx, Y: cy + ry})
+	b.CubicTo(
+		geometry.Point[float32]{X: cx - kx, Y: cy + ry},
+		geometry.Point[float32]{X: cx - rx, Y: cy + ky},
+		geometry.Point[float32]{X: cx - rx, Y: cy})
+	b.CubicTo(
+		geometry.Point[float32]{X: cx - rx, Y: cy - ky},
+		geometry.Point[float32]{X: cx - kx, Y: cy - ry},
+		geometry.Point[float32]{X: cx, Y: cy - ry})
+	b.CubicTo(
+		geometry.Point[float32]{X: cx + kx, Y: cy - ry},
+		geometry.Point[float32]{X: cx + rx, Y: cy - ky},
+		geometry.Point[float32]{X: cx + rx, Y: cy})
 	b.Close()
 }
 
 // Build finalizes the path. ok is false when any point was non-finite (the
-// whole path is rejected, like upstream).
+// whole path is rejected).
 func (b *PathBuilder) Build() (*Path, bool) {
 	if b.nonFinite {
 		return nil, false
@@ -355,8 +362,8 @@ func (b *PathBuilder) Build() (*Path, bool) {
 	return &Path{Curves: curves}, true
 }
 
-// StrokeStyle configures stroke-to-outline conversion (upstream
-// PathBuilder::stroke / tiny-skia stroking; this port approximates with
+// StrokeStyle configures stroke-to-outline conversion (
+// PathBuilder.stroke / the path rasterizer stroking; this approximates with
 // round joins and round caps, which union cleanly under the nonzero rule).
 type StrokeStyle struct {
 	Width float32
@@ -364,14 +371,14 @@ type StrokeStyle struct {
 	Dash []float32
 }
 
-// Stroke converts the builder to a stroked path: Build() returns the fill
-// outline of the stroke (upstream PathBuilder::stroke).
+// Stroke converts the builder to a stroked path: Build returns the fill
+// outline of the stroke (PathBuilder.stroke).
 func (b *PathBuilder) Stroke(width float32) *PathBuilder {
 	b.strokeWidth = width
 	return b
 }
 
-// WithDash sets a dash pattern for stroked paths (upstream with_dash_array).
+// WithDash sets a dash pattern for stroked paths (with_dash_array).
 func (b *PathBuilder) WithDash(dash []float32) *PathBuilder {
 	b.strokeDash = append([]float32(nil), dash...)
 	return b
@@ -622,6 +629,37 @@ func ScalePath(p *Path, s float32) *Path {
 			B:    geometry.Point[float32]{X: c.B.X * s, Y: c.B.Y * s},
 			Sign: c.Sign,
 		}
+	}
+	return out
+}
+
+// TransformPath applies an affine transform to every curve control point,
+// returning a new path (the input is not modified). SVG transformations use
+// it at paint time.
+func TransformPath(p *Path, m geometry.TransformationMatrix) *Path {
+	if p == nil {
+		return nil
+	}
+	apply := func(q geometry.Point[float32]) geometry.Point[float32] {
+		x, y := q.X, q.Y
+		return geometry.Point[float32]{
+			X: m.RotationScale[0][0]*x + m.RotationScale[0][1]*y + m.Translation[0],
+			Y: m.RotationScale[1][0]*x + m.RotationScale[1][1]*y + m.Translation[1],
+		}
+	}
+	out := &Path{EvenOdd: p.EvenOdd, Curves: make([]PathCurve, len(p.Curves))}
+	for i, c := range p.Curves {
+		nc := PathCurve{
+			P0: apply(c.P0), P1: apply(c.P1), A: apply(c.A), B: apply(c.B),
+			Sign: c.Sign,
+		}
+		if c.Sign < 0 {
+			// Flipping orientation flips the winding sign.
+			if m.RotationScale[0][0]*m.RotationScale[1][1]-m.RotationScale[0][1]*m.RotationScale[1][0] < 0 {
+				nc.Sign = -c.Sign
+			}
+		}
+		out.Curves[i] = nc
 	}
 	return out
 }

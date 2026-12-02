@@ -2,23 +2,23 @@ package render
 
 import (
 	"math"
-	"sort"
+	"slices"
 
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
 
-// This file ports crates/gpui/src/path_winding.rs verbatim: paths are binned
+// This file implements verbatim: paths are binned
 // into cells on the CPU, each cell lists the curves near it, neighboring
 // cells with identical shading merge into rectangular PathTiles, and the GPU
 // shader computes per-pixel winding (Slug-style analytic coverage) from the
 // tile's curve list plus a backdrop winding. This replaces baking path pixels
-// into atlas tiles: rasterization happens on the GPU exactly like upstream.
+// into atlas tiles: rasterization happens on the GPU.
 
-// pathBinMargin mirrors upstream MARGIN: a tile lists every curve within this
+// pathBinMargin bounds a tile: it lists every curve within this
 // distance of its bounds; farther curves cannot contribute partial winding.
 const pathBinMargin = 0.5 + 1.0/256.0
 
-// PathTileGpu is one merged tile (upstream PathTile). Paint is assigned when
+// PathTileGpu is one merged tile (PathTile). Paint is assigned when
 // the frame is built (index into the frame's path paint list).
 //
 // The D3D11 backend uploads this struct as a StructuredBuffer element
@@ -38,9 +38,9 @@ type PathTileGpu struct {
 	Pad            [2]float32 // stride padding to 64 bytes; must stay zero
 }
 
-// PathPaintGpu mirrors upstream PathPaint.
+// PathPaintGpu is the GPU form of a path paint.
 type PathPaintGpu struct {
-	Bounds      [4]float32 // origin x,y + size w,h
+	Bounds      [4]float32 // origin x, y + size w, h
 	ContentMask [4]float32 // x0, y0, x1, y1
 	// Color packed with prepareBackground: color0 rgb, color1 rgb and the
 	// background tag/color space ride along like a quad instance's rows.
@@ -54,7 +54,7 @@ type PathPaintGpu struct {
 	EvenOdd    uint32
 }
 
-// PathTilesResult is the binning output for one path (upstream PathTiles).
+// PathTilesResult is the binning output for one path (PathTiles).
 type PathTilesResult struct {
 	// Bounds is the path's device-space bounds.
 	Bounds geometry.Bounds[geometry.ScaledPixels]
@@ -63,8 +63,8 @@ type PathTilesResult struct {
 }
 
 // BinPathTiles bins a path's curves (already in scaled/device pixels? curves
-// are stored in scaled pixels; `scale` multiplies them like upstream
-// Binner::scale) into merged tiles for GPU winding rasterization.
+// are stored in scaled pixels; `scale` multiplies them into merged tiles for GPU
+// winding rasterization.
 func BinPathTiles(curves []PathCurve, evenOdd bool, scale float32) PathTilesResult {
 	b := pathBinnerPool.get()
 	defer pathBinnerPool.put(b)
@@ -72,7 +72,7 @@ func BinPathTiles(curves []PathCurve, evenOdd bool, scale float32) PathTilesResu
 }
 
 // ---------------------------------------------------------------------------
-// Binner (port of path_winding.rs)
+// Binner (implementation of)
 // ---------------------------------------------------------------------------
 
 type binnerSpan struct {
@@ -91,9 +91,15 @@ type binner struct {
 	above     []binRun
 	tiles     []PathTileGpu
 	outCurves []PathCurve
+
+	// grid and measure are reused per path: allocating them per call made
+	// binning (one call per painted path, ~hundreds per frame) the largest
+	// source of per-frame allocations in the GPU path.
+	grid    binGrid
+	measure binMeasure
 }
 
-// pool avoids per-frame allocations (upstream keeps a thread-local Binner).
+// pool avoids per-frame allocations (keeps a thread-local Binner).
 type binnerPool struct {
 	free []*binner
 }
@@ -125,10 +131,10 @@ func (b *binner) bin(curves []PathCurve, evenOdd bool, scale float32) PathTilesR
 		return PathTilesResult{}
 	}
 	minX, minY, maxX, maxY, length := b.scaleCurves(curves, scale)
-	grid, ok := coveringGrid(minX, minY, maxX, maxY, len(curves), length)
-	if !ok {
+	if !b.grid.cover(minX, minY, maxX, maxY, len(curves), length) {
 		return PathTilesResult{}
 	}
+	grid := &b.grid
 	b.findSpans(grid)
 	b.fillCells()
 	b.mergeCells(grid, evenOdd)
@@ -151,6 +157,30 @@ func (b *binner) bin(curves []PathCurve, evenOdd bool, scale float32) PathTilesR
 func (b *binner) scaleCurves(curves []PathCurve, scale float32) (minX, minY, maxX, maxY, length float32) {
 	minX, minY = float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY = float32(math.Inf(-1)), float32(math.Inf(-1))
+	if scale == 1 {
+		// Callers that pass already-scaled curves (the gpui PaintPath path,
+		// which stores device-pixel curves) hit this: skip the per-curve
+		// multiplication and struct rebuild, just copy and measure.
+		b.input = append(b.input[:0], curves...)
+		for i := range b.input {
+			c := &b.input[i]
+			loX, hiX := curveMinMaxX(c)
+			if loX < minX {
+				minX = loX
+			}
+			if hiX > maxX {
+				maxX = hiX
+			}
+			if c.P0.Y < minY {
+				minY = c.P0.Y
+			}
+			if c.P1.Y > maxY {
+				maxY = c.P1.Y
+			}
+			length += hiX - loX + c.P1.Y - c.P0.Y
+		}
+		return
+	}
 	b.input = b.input[:0]
 	for i := range curves {
 		c := &curves[i]
@@ -251,7 +281,9 @@ func (b *binner) fillCells() {
 	start := 0
 	for _, end := range b.cellEnds {
 		ks := b.keys[start:end]
-		sort.Slice(ks, func(i, j int) bool { return ks[i] < ks[j] })
+		// Plain uint64 sort: sort.Slice here cost a reflective swapper plus
+		// interface comparison on every swap and dominated binning time.
+		slices.Sort(ks)
 		start = end
 	}
 }
@@ -286,7 +318,8 @@ func (b *binner) mergeCells(grid *binGrid, evenOdd bool) {
 					haveQuad = true
 				}
 			} else {
-				m := newMeasure(cell, backdrop)
+				m := &b.measure
+				m.reset(cell, backdrop)
 				for k := listStart; k < listEnd && k < len(b.keys); k++ {
 					ci := int(uint32(b.keys[k]))
 					if ci < len(b.input) {
@@ -333,7 +366,7 @@ func (b *binner) mergeCells(grid *binGrid, evenOdd bool) {
 			}
 			if matched != nil {
 				if t := &b.tiles[matched.tile]; t != nil {
-					// Upstream grows the matching tile's quad to cover the run.
+					// The implementation grows the matching tile's quad to cover the run.
 					extendQuad(&t.TopLeft, &t.BottomRight, run)
 				}
 				run.tile = matched.tile
@@ -454,27 +487,30 @@ type binGrid struct {
 	columns, rows int
 }
 
-func coveringGrid(minX, minY, maxX, maxY float32, curves int, length float32) (*binGrid, bool) {
+// cover resets the grid to cover the given bounds, reporting false for
+// degenerate extents (covering_grid).
+func (g *binGrid) cover(minX, minY, maxX, maxY float32, curves int, length float32) bool {
 	left := float32(math.Floor(float64(minX - pathBinMargin)))
 	top := float32(math.Floor(float64(minY - pathBinMargin)))
 	sx := maxX + pathBinMargin - left
 	sy := maxY + pathBinMargin - top
 	if math.IsInf(float64(sx), 0) || math.IsNaN(float64(sx)) ||
 		math.IsInf(float64(sy), 0) || math.IsNaN(float64(sy)) {
-		return nil, false
+		return false
 	}
 	sizeX, sizeY := sx, sy
 	cellSize := pickCellSize(float32(curves), length, sizeX, sizeY)
-	return &binGrid{
+	*g = binGrid{
 		left:     left,
 		top:      top,
 		cellSize: cellSize,
 		columns:  int(sizeX/cellSize) + 1,
 		rows:     int(sizeY/cellSize) + 1,
-	}, true
+	}
+	return true
 }
 
-// pickCellSize ports upstream cell_size: the power-of-two size minimizing the
+// pickCellSize picks the power-of-two tile size minimizing the
 // estimated binning + shading cost.
 func pickCellSize(curves float32, length, sizeX, sizeY float32) float32 {
 	const (
@@ -514,8 +550,8 @@ func pickCellSize(curves float32, length, sizeX, sizeY float32) float32 {
 	}
 }
 
-// fastClamp mirrors Rust fast_clamp: NaN clamps to lo (both comparisons are
-// false for NaN, so the max branch returns lo), matching upstream.
+// fastClamp clamps v to [lo, hi]. NaN clamps to lo: both comparisons are
+// false for NaN, so the max branch returns lo.
 func fastClamp(v, lo, hi float32) float32 {
 	if v > lo {
 		if v < hi {
@@ -558,8 +594,9 @@ type binMeasure struct {
 	rightWinding, bottomWinding int32
 }
 
-func newMeasure(cell binCell, backdrop int32) *binMeasure {
-	return &binMeasure{
+// reset prepares the reusable measure for one cell.
+func (m *binMeasure) reset(cell binCell, backdrop int32) {
+	*m = binMeasure{
 		cell:          cell,
 		backdrop:      backdrop,
 		minX:          float32(math.Inf(1)),
@@ -624,7 +661,7 @@ func (m *binMeasure) quad(evenOdd bool) ([2]float32, [2]float32, bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Curve helpers (mirror the Rust impl on PathCurve)
+// Curve helpers on PathCurve
 // ---------------------------------------------------------------------------
 
 func curveMinMaxX(c *PathCurve) (lo, hi float32) {

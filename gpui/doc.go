@@ -1,7 +1,7 @@
 // Package gpui is the core of go-gpui: the [Application] and [Window] types,
 // the frame lifecycle, the [Element] model, hit testing, focus, keyboard and
 // action dispatch, modal prompts, menus, zoom and accessibility recording. It
-// is a Go port of the window/element layers of Rust's GPUI. Concrete elements
+// implements the window and element layers. Concrete elements
 // such as Div and Text live in the elements package, and most programs that
 // open a single window should start from the module root package instead
 // (see [github.com/FlameInTheDark/go-gpui]); import this package when you
@@ -26,25 +26,25 @@
 //
 // [Window.Draw] runs one frame, split into phases reported by [DrawPhase]:
 //
-//   - Layout request: [Element.RequestLayout] is called top-down and each
-//     element registers a layout node through [Window.RequestLayout] or
-//     [Window.RequestMeasuredLayout]. Layout is then computed for the whole
-//     tree at the viewport size.
-//   - Prepaint ([PhasePrepaint]): [Element.Prepaint] receives the computed
-//     bounds. This is where hitboxes ([Window.InsertHitbox]), tab stops
-//     ([Window.InsertTabStop]), focus handles ([Window.SetFocusHandle]) and
-//     key contexts ([Window.WithKeyContext]) are registered, and where
-//     [Window.DeferDraw] queues popovers. Hover state is resolved right after
-//     the main tree has been prepainted.
-//   - Paint ([PhasePaint]): [Element.Paint] records primitives
-//     ([Window.PaintQuad], [Window.PaintGlyph], ...) into the frame's scene and
-//     registers one-frame listeners ([Window.OnMouseEvent],
-//     [Window.OnKeyEvent], [OnAction]). Deferred draws, the drag or tooltip
-//     overlay, prompts and the debug overlay paint after the main tree, in that
-//     order.
-//   - Present: the finished scene is handed to the platform window, the two
-//     frame buffers are swapped, captured pointers are validated and the
-//     resolved cursor is applied.
+// - Layout request: [Element.RequestLayout] is called top-down and each
+// element registers a layout node through [Window.RequestLayout] or
+// [Window.RequestMeasuredLayout]. Layout is then computed for the whole
+// tree at the viewport size.
+// - Prepaint ([PhasePrepaint]): [Element.Prepaint] receives the computed
+// bounds. This is where hitboxes ([Window.InsertHitbox]), tab stops
+// ([Window.InsertTabStop]), focus handles ([Window.SetFocusHandle]) and
+// key contexts ([Window.WithKeyContext]) are registered, and where
+// [Window.DeferDraw] queues popovers. Hover state is resolved right after
+// the main tree has been prepainted.
+// - Paint ([PhasePaint]): [Element.Paint] records primitives
+// ([Window.PaintQuad], [Window.PaintGlyph], ...) into the frame's scene and
+// registers one-frame listeners ([Window.OnMouseEvent],
+// [Window.OnKeyEvent], [OnAction]). Deferred draws, the drag or tooltip
+// overlay, prompts and the debug overlay paint after the main tree, in that
+// order.
+// - Present: the finished scene is handed to the platform window, the two
+// frame buffers are swapped, captured pointers are validated and the
+// resolved cursor is applied.
 //
 // Listeners, hitboxes and tab stops registered during frame N are used to
 // dispatch input that arrives after frame N has been presented, until frame
@@ -82,26 +82,26 @@
 //	type counter struct{ n int }
 //
 //	func (c *counter) render(w *gpui.Window, cx *app.Context[counter]) gpui.Element {
-//		update := cx.Updater()
-//		return elements.NewDiv().Child(elements.NewText(fmt.Sprint(c.n))).
+//		update: = cx.Updater
+//		return elements.NewDiv.Child(elements.NewText(fmt.Sprint(c.n))).
 //			OnClick(func(_ gpui.ClickEvent, _ *gpui.Window) {
 //				update(func(c *counter) { c.n++ })
 //			})
 //	}
 //
-//	func main() {
-//		p, err := auto.New()
+//	func main {
+//		p, err: = auto.New
 //		if err != nil {
 //			log.Fatal(err)
 //		}
-//		a := gpui.NewApplication(p)
+//		a: = gpui.NewApplication(p)
 //		_, err = gpui.OpenView(a, platform.WindowOptions{Title: "Counter"},
 //			func(*gpui.Window, *app.Context[counter]) counter { return counter{} },
 //			(*counter).render)
 //		if err != nil {
 //			log.Fatal(err)
 //		}
-//		a.Run()
+//		a.Run
 //	}
 //
 // See the repository's docs/index.md for task-oriented guides.

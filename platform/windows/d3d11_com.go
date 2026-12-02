@@ -40,7 +40,7 @@ func comCallHRESULT(iface uintptr, method int, args ...uintptr) error {
 // comRelease releases a COM interface (safe on 0).
 func comRelease(iface uintptr) {
 	if iface != 0 {
-		comCall(iface, 2) // IUnknown::Release
+		comCall(iface, 2) // IUnknown.Release
 	}
 }
 
@@ -205,8 +205,8 @@ func ctxOMSetDepthStencilState(ctx uintptr, depthStencilState uintptr, stencilRe
 
 // ctxClearDepthStencilView: ClearDepthStencilView(pDepthStencilView,
 // ClearFlags, Depth, Stencil). The depth buffer clears to 0.0 because the
-// depth convention is "greater = closer" (upstream wgpu Clear(0.0) with
-// CompareFunction::Greater).
+// depth convention is "greater = closer" (the GPU backend Clear(0.0) with
+// CompareFunction.Greater).
 func ctxClearDepthStencilView(ctx uintptr, dsv uintptr, clearFlags uint32, depth float32, stencil uint8) {
 	comCall(ctx, slotCtxClearDepthStencilView, dsv, uintptr(clearFlags),
 		uintptr(math.Float32bits(depth)), uintptr(stencil))
@@ -348,12 +348,12 @@ func dcompCreateDevice(dxgiDevice uintptr, riid *guid, out *uintptr) error {
 	return nil
 }
 
-// dcompCommit: IDCompositionDevice::Commit().
+// dcompCommit: IDCompositionDevice.Commit.
 func dcompCommit(dev uintptr) {
 	comCall(dev, slotDcompCommit)
 }
 
-// dcompCreateTargetForHwnd: IDCompositionDevice::CreateTargetForHwnd(hwnd,
+// dcompCreateTargetForHwnd: IDCompositionDevice.CreateTargetForHwnd(hwnd,
 // Topmost, ppTarget). The target binds the composition tree to the window.
 func dcompCreateTargetForHwnd(dev uintptr, hwnd syscall.Handle, topmost bool, out *uintptr) error {
 	var top uint32
@@ -364,17 +364,17 @@ func dcompCreateTargetForHwnd(dev uintptr, hwnd syscall.Handle, topmost bool, ou
 		uintptr(unsafe.Pointer(out)))
 }
 
-// dcompCreateVisual: IDCompositionDevice::CreateVisual(ppVisual).
+// dcompCreateVisual: IDCompositionDevice.CreateVisual(ppVisual).
 func dcompCreateVisual(dev uintptr, out *uintptr) error {
 	return comCallHRESULT(dev, slotDcompCreateVisual, uintptr(unsafe.Pointer(out)))
 }
 
-// dcompTargetSetRoot: IDCompositionTarget::SetRoot(pVisual).
+// dcompTargetSetRoot: IDCompositionTarget.SetRoot(pVisual).
 func dcompTargetSetRoot(target uintptr, visual uintptr) {
 	comCall(target, slotDcompTargetSetRoot, visual)
 }
 
-// dcompVisualSetContent: IDCompositionVisual::SetContent(pContent). The
+// dcompVisualSetContent: IDCompositionVisual.SetContent(pContent). The
 // content is the swap chain (IUnknown).
 func dcompVisualSetContent(visual uintptr, content uintptr) {
 	comCall(visual, slotDcompVisualSetContent, content)

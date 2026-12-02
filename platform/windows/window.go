@@ -36,14 +36,19 @@ const (
 // renderer and presented frames are physical pixels; scale converts between
 // them (per-monitor DPI aware).
 //
-// Frame driving follows upstream gpui's model (winit: draws happen in the
-// window's paint handler): Window.Draw only records the latest scene and
-// invalidates the window; every Direct3D 11 call - device creation, atlas
+// Frame driving uses the same model (draws happen in the
+// window's paint handler): every Direct3D 11 call - device creation, atlas
 // uploads, presenting - runs inside the message pump's WM_PAINT handler.
-// Presenting from any other context (OpenWindow before the loop runs, or a
-// window-proc input handler) can deadlock with DWM, because DXGI's
-// flip-model Present must synchronize with the compositor while the
-// compositor sends messages to the window's thread.
+//
+// Window.Draw records the latest scene and then forces that WM_PAINT with
+// UpdateWindow instead of waiting for the queue to go idle. WM_PAINT is a
+// low-priority synthesized message: a continuous pointer stream (a finger
+// resting on a touchpad can deliver moves indefinitely) keeps the queue
+// non-empty and starves the paint, freezing the visible frame while the app
+// keeps building new ones. UpdateWindow sends WM_PAINT through the window
+// procedure immediately, so each built frame is presented even under input
+// floods. Both calls must happen on the message-pump thread; Draw is only
+// invoked there (a dispatched frame or the message loop itself).
 type Window struct {
 	p         *Platform
 	hwnd      syscall.Handle
@@ -101,7 +106,7 @@ type Window struct {
 	bgra []byte
 
 	// fullscreen state: the borderless toggle saves the window placement
-	// on entry and restores it on exit (upstream Windows fullscreen).
+	// on entry and restores it on exit (Windows fullscreen).
 	fullscreen     bool
 	savedPlacement WINDOWPLACEMENT
 
@@ -233,7 +238,7 @@ func (w *Window) IsMaximized() bool {
 }
 
 // ToggleFullscreen switches between bordered and borderless-fullscreen on
-// the window's current monitor (upstream Windows fullscreen: the placement
+// the window's current monitor (Windows fullscreen: the placement
 // is saved on entry and restored on exit; the style flips between
 // WS_OVERLAPPEDWINDOW and WS_POPUP).
 func (w *Window) ToggleFullscreen() {
@@ -332,13 +337,18 @@ func (w *Window) Close() {
 	}
 }
 
-// Draw records the scene for the next WM_PAINT and invalidates the client
-// area. It performs no presentation: with the GPU renderer this is just a
-// pointer store, so input floods coalesce into one present per paint.
-// On the software fallback (no D3D11 or the device was lost) the invalidate
-// rate is capped at softwareFrameInterval: a Draw arriving sooner arms a
-// one-shot WM_TIMER that invalidates when the interval has elapsed, so the
-// CPU rasterizer cannot consume the whole UI thread.
+// Draw records the scene for the next paint and presents it now.
+//
+// WM_PAINT is a low-priority message: Windows synthesizes it only when the
+// queue has no other messages. A high-frequency pointer stream (touchpads can
+// deliver moves for as long as a finger rests on the pad) therefore starves
+// presentation even though the app keeps building frames - the window shows a
+// frozen picture until the input stops. Calling UpdateWindow right after the
+// invalidation delivers WM_PAINT synchronously through the window procedure
+// (a sent message, processed ahead of queued input), so every built frame is
+// presented while input is flooding. With the GPU renderer Present's vsync
+// blocks here, which also paces the frame rate; the software fallback keeps
+// its cap below.
 func (w *Window) Draw(scene *render.Scene) {
 	if w.closed {
 		return
@@ -355,6 +365,7 @@ func (w *Window) Draw(scene *render.Scene) {
 		}
 	}
 	procInvalidateRect.Call(uintptr(w.hwnd), 0, 0)
+	procUpdateWindow.Call(uintptr(w.hwnd))
 }
 
 // armSoftwareRepaint schedules a deferred invalidation after d (one-shot
@@ -374,6 +385,7 @@ func (w *Window) armSoftwareRepaint(d time.Duration) {
 	w.softwareTimerArmed = id != 0
 	if id == 0 {
 		procInvalidateRect.Call(uintptr(w.hwnd), 0, 0)
+		procUpdateWindow.Call(uintptr(w.hwnd))
 	}
 }
 
@@ -526,7 +538,7 @@ func (w *Window) presentHDC(hdc syscall.Handle) {
 	}
 
 	if img.Width == cw && img.Height == ch {
-		// Fast path: 1:1 copy, no scaling, no blur.
+		// Fast path: 1: 1 copy, no scaling, no blur.
 		//
 		// SetDIBitsToDevice(hdc, xDest, yDest, w, h, xSrc, ySrc, StartScan,
 		// cLines, bits, info, usage) - 12 arguments; the top-down DIB starts
@@ -580,7 +592,7 @@ func (w *Window) SetInputHandler(handler platform.InputHandler) {
 func (w *Window) TakeInputHandler() platform.InputHandler { return w.input }
 
 // InvalidateCharacterCoordinates repositions the IME candidate window at the
-// caret reported by OnImePositionRequest (upstream:
+// caret reported by OnImePositionRequest (
 // invalidate_character_coordinates).
 func (w *Window) InvalidateCharacterCoordinates(bounds geometry.Bounds[geometry.Pixels]) {
 	w.positionIME()
@@ -596,7 +608,7 @@ func (w *Window) ReadClipboard() (platform.ClipboardItem, bool) {
 
 func (w *Window) ShowWindowMenu(position geometry.Point[geometry.Pixels]) {
 	// The native system menu (title-bar menu): restored as a popup at the
-	// given client position (upstream ShowWindowMenu).
+	// given client position (ShowWindowMenu).
 	menu, _, _ := procGetSystemMenu.Call(uintptr(w.hwnd), 0)
 	if menu == 0 {
 		return
@@ -649,7 +661,7 @@ func (w *Window) mouseButton(button platform.MouseButton, lParam uintptr, press 
 		t, _, _ := procGetMessageTime.Call()
 		ms := int32(t)
 		// A second click at nearly the same position within the
-		// double-click window increments the count (gpui's click
+		// double-click window increments the count (the click
 		// cadence: 1, 2, 3, then back to 1).
 		if ms-w.lastClickTime < doubleClickMs &&
 			abs32(int32(x)-w.lastClickX) < 4 && abs32(int32(y)-w.lastClickY) < 4 {
@@ -723,7 +735,7 @@ var vkToShifted = map[string]string{
 
 // keyEvent dispatches key press/release with a ToUnicode-resolved KeyChar.
 // pointerTouchEvent converts one WM_POINTER* message into a touch event
-// (upstream: WM_POINTERDOWN/UPDATE/UP with GetPointerTouchInfo). Only
+// (WM_POINTERDOWN/UPDATE/UP with GetPointerTouchInfo). Only
 // touch pointers are converted; pen and mouse keep their classic paths.
 func (w *Window) pointerTouchEvent(pointerID uint32) {
 	var ptype uint32 = 0

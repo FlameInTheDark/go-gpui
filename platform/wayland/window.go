@@ -180,7 +180,7 @@ func (w *Window) presentIfDirty() {
 		return // wait for wl_buffer.release
 	}
 
-	// ARGB8888: premultiplied, little-endian B,G,R,A byte order.
+	// ARGB8888: premultiplied, little-endian B, G, R, A byte order.
 	src := img.Pixels
 	dst := w.poolMapped
 	n := len(dst)
@@ -211,7 +211,7 @@ func (w *Window) dispatchMotion(x, y float32) {
 	w.callbacks.OnInput(platform.MouseMoveEvent{Position: w.lastPointer})
 }
 
-// nextClickCount implements gpui's 1-2-3 click cadence.
+// nextClickCount implements the 1-2-3 click cadence.
 func (w *Window) nextClickCount() int {
 	now := time.Now().UnixMilli()
 	if now-w.lastClickAt < 500 {
@@ -439,11 +439,11 @@ func shiftedKey(key string) string {
 var _ = binary.LittleEndian
 
 // SupportsCustomDecorations reports client-side decorations; the Wayland
-// port keeps the compositor's frame.
+// implementation keeps the compositor's frame.
 func (w *Window) SupportsCustomDecorations() bool { return false }
 
 // StartWindowDrag is a no-op (the compositor frame owns dragging).
 func (w *Window) StartWindowDrag() {}
 
-// ToggleMaximize is a no-op on the Wayland port.
+// ToggleMaximize is a no-op on the Wayland backend.
 func (w *Window) ToggleMaximize() {}

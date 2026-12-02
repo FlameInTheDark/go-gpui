@@ -62,8 +62,8 @@ func TestCombiningMarkPositioning(t *testing.T) {
 }
 
 // TestMarkToBaseAnchors: Arabic fatha attaches to its base through GPOS
-// MarkToBase anchors (DejaVu lookup 9: mark anchor (512,1200), beh anchor
-// (900,1000) -> dx 388 units) and lifts above the baseline.
+// MarkToBase anchors (DejaVu lookup 9: mark anchor (512, 1200), beh anchor
+// (900, 1000) -> dx 388 units) and lifts above the baseline.
 func TestMarkToBaseAnchors(t *testing.T) {
 	s := testSystem(t)
 	id := dejavuID(t, s)

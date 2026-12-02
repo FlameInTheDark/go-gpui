@@ -3,7 +3,7 @@
 // Temporary tool: connect to $DISPLAY, capture the root window via GetImage
 // (opcode 73) and report color statistics. Run with:
 //
-//	go run -tags verifyshot ./cmd/x11shot
+//	go run -tags verifyshot./cmd/x11shot
 package x11
 
 import (

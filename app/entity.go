@@ -224,8 +224,8 @@ type WeakEntity[T any] struct {
 	app *App
 }
 
-// Upgrade returns a handle if the entity is alive. Unlike Rust, this does
-// NOT take a strong reference: Go has no destructors, so a discarded
+// Upgrade returns a handle if the entity is alive. It does NOT take a
+// strong reference: Go has no destructors, so a discarded
 // upgraded handle would leak the refcount. Ownership changes are explicit
 // (Entity.Clone / Entity.Release). The returned handle is valid for
 // immediate use on the app thread.

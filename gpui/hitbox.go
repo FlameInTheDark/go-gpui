@@ -27,6 +27,7 @@ func (w *Window) insertHitbox(bounds geometry.Bounds[geometry.Pixels], behavior 
 		ContentMask: render.ContentMask{Bounds: geometry.ScaleBounds(w.contentMask, w.ScaleFactor())},
 		Behavior:    behavior,
 		Key:         key,
+		groups:      w.groupChain,
 	}
 	nextHitboxID++
 	w.nextFrame.hitboxes = append(w.nextFrame.hitboxes, hb)
@@ -34,8 +35,8 @@ func (w *Window) insertHitbox(bounds geometry.Bounds[geometry.Pixels], behavior 
 }
 
 // hitTestOf walks hitboxes front-to-back (reverse insertion), collecting
-// ids under the position until a blocking hitbox (upstream Frame::hit_test).
-// Bounds are intersected with the hitbox's content mask first (upstream
+// ids under the position until a blocking hitbox (Frame.hit_test).
+// Bounds are intersected with the hitbox's content mask first (
 // hit_test intersects with content_mask.bounds): children clipped by a
 // scroll container's mask must not catch input outside the visible area.
 func (w *Window) hitTestOf(hitboxes []Hitbox, position geometry.Point[geometry.Pixels]) hitTest {
@@ -61,6 +62,109 @@ func (w *Window) hitTestOf(hitboxes []Hitbox, position geometry.Point[geometry.P
 		ht.hoverHitboxCount = len(ht.ids)
 	}
 	return ht
+}
+
+// groupChain is the stack of interaction group names enclosing a hitbox
+// (Hitbox ancestor groups). It is a linked list so attaching it to a
+// hitbox costs nothing.
+type groupChain struct {
+	name   string
+	parent *groupChain
+}
+
+// WithGroup runs f with name pushed onto the current interaction group stack
+// (group hover/active scoping). Elements inside f get their hitboxes
+// tagged with the group chain.
+func (w *Window) WithGroup(name string, f func()) {
+	if name == "" {
+		f()
+		return
+	}
+	prev := w.groupChain
+	w.groupChain = &groupChain{name: name, parent: prev}
+	defer func() { w.groupChain = prev }()
+	f()
+}
+
+// hitboxInGroup reports whether the hitbox (and its ancestors) belongs to the
+// named group.
+func hitboxInGroup(hb Hitbox, name string) bool {
+	for g := hb.groups; g != nil; g = g.parent {
+		if g.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupHovered reports whether the pointer is over any element inside the
+// named interaction group (group_hover).
+func (w *Window) GroupHovered(name string) bool {
+	if name == "" {
+		return false
+	}
+	hovered := w.mouseHitTest.ids
+	if len(hovered) == 0 {
+		return false
+	}
+	for i := range hovered {
+		for j := len(w.nextFrame.hitboxes) - 1; j >= 0; j-- {
+			hb := w.nextFrame.hitboxes[j]
+			if hb.ID == hovered[i] {
+				if hitboxInGroup(hb, name) {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+// GroupDragOver reports whether an active drag hovers the named group.
+func (w *Window) GroupDragOver(name string) bool {
+	return w.ActiveDrag() != nil && w.GroupHovered(name)
+}
+
+// GroupActive reports whether a pointer press started inside the named group
+// and has not been released (group_active).
+func (w *Window) GroupActive(name string) bool {
+	if name == "" || w.pressedGroups == nil {
+		return false
+	}
+	for g := w.pressedGroups; g != nil; g = g.parent {
+		if g.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// recordPressedGroups captures the group chain under a press (called on
+// mouse down). Mouse up clears it.
+func (w *Window) recordPressedGroups() {
+	w.pressedGroups = nil
+	hovered := w.mouseHitTest.ids
+	if len(hovered) == 0 {
+		return
+	}
+	for j := len(w.nextFrame.hitboxes) - 1; j >= 0; j-- {
+		hb := w.nextFrame.hitboxes[j]
+		if hb.ID == hovered[0] {
+			w.pressedGroups = hb.groups
+			return
+		}
+	}
+}
+
+// IsFocusVisible reports whether focus is within the handle and was most
+// recently moved by keyboard input (focus_visible). Focusable
+// containers resolve their focus_visible_style through it.
+func (w *Window) IsFocusVisible(handle FocusHandle) bool {
+	if !handle.IsValid() || w.focus == nil {
+		return false
+	}
+	return w.ContainsFocused(handle) && w.LastInputWasKeyboard()
 }
 
 // maskBoundsOf converts a hitbox's device-space content mask back to
@@ -114,8 +218,8 @@ func (w *Window) captureMatches(hb Hitbox) bool {
 	return *w.capturedHitbox == hb.ID
 }
 
-// IsHovered reports whether the hitbox is under the mouse (upstream
-// Hitbox::is_hovered; keyboard modality suppresses hover).
+// IsHovered reports whether the hitbox is under the mouse (
+// Hitbox.is_hovered; keyboard modality suppresses hover).
 func (h Hitbox) IsHovered(w *Window) bool {
 	if w.captureMatches(h) {
 		return true
@@ -155,7 +259,7 @@ func (w *Window) OnMouseEvent(kind string, button platform.MouseButton, hitbox H
 
 // ListenerHitbox returns the hitbox of the mouse listener currently being
 // dispatched. Inside a mouse handler it reports the bounds of the element
-// that registered the listener (upstream exposes this via the element path
+// that registered the listener (exposes this via the element path
 // the handler runs on), letting handlers translate event positions into
 // element-local coordinates without reaching back into layout.
 func (w *Window) ListenerHitbox() (Hitbox, bool) {
@@ -193,6 +297,12 @@ func (w *Window) DispatchMouseEvent(ev any) DispatchEventResult {
 	w.defaultPrevented = false
 	w.listenersFired = 0
 	w.mouseHitTest = w.HitTest(w.mousePosition)
+	switch ev.(type) {
+	case platform.MouseDownEvent:
+		w.recordPressedGroups()
+	case platform.MouseUpEvent:
+		w.pressedGroups = nil
+	}
 	// Snapshot the focused handle so nested elements can detect that a
 	// deeper listener already moved focus during THIS event (the innermost
 	// click-focus must win; see Div's focus-on-click).
@@ -200,7 +310,7 @@ func (w *Window) DispatchMouseEvent(ev any) DispatchEventResult {
 
 	listeners := w.renderedFrame.mouseListeners
 	// The slice is pre-sorted in bubble order (innermost first). Capture
-	// runs it backwards: outermost first (upstream capture semantics).
+	// runs it backwards: outermost first (capture semantics).
 	for i := len(listeners) - 1; i >= 0; i-- {
 		l := listeners[i]
 		if !l.capture || !w.propagate {
@@ -251,7 +361,7 @@ func (w *Window) listenerMatches(l mouseListener, ev any) bool {
 	}
 	switch ev := ev.(type) {
 	case platform.MouseDownEvent:
-		if l.kind != "down" && l.kind != "any-down" && l.kind != "down-out" {
+		if l.kind != "down" && l.kind != "any-down" && l.kind != "down-out" && l.kind != "global-down" {
 			return false
 		}
 		if l.kind == "down-out" {
@@ -261,16 +371,33 @@ func (w *Window) listenerMatches(l mouseListener, ev any) bool {
 			}
 			return true
 		}
+		// "global-down" fires for every press regardless of the pointer
+		// position (on_any_mouse_down); it is used to close
+		// overlays.
+		if l.kind == "global-down" {
+			return true
+		}
 		if l.kind == "down" && ev.Button != l.button {
 			return false
 		}
 		return l.hitbox.IsHovered(w)
 	case platform.MouseUpEvent:
-		if l.kind != "up" && l.kind != "any-up" {
+		if l.kind != "up" && l.kind != "any-up" && l.kind != "global-up" {
 			return false
+		}
+		if l.kind == "global-up" {
+			return true
 		}
 		if l.kind == "up" && ev.Button != l.button {
 			return false
+		}
+		// Capture listeners observe every release, including one that lands
+		// outside the element. They are used to clear pressed state; a press
+		// dragged off the element and released elsewhere must not stay stuck.
+		// Bubble listeners still require the release to be inside, which is
+		// what completes a click.
+		if l.capture {
+			return true
 		}
 		return l.hitbox.IsHovered(w)
 	case platform.MouseMoveEvent:
@@ -293,7 +420,7 @@ func (w *Window) listenerMatches(l mouseListener, ev any) bool {
 		return l.kind == "long-press" && l.hitbox.IsHovered(w)
 	case platform.BackGestureEvent:
 		// Every phase is delivered at the start position, so the
-		// innermost element under it claims the whole gesture (upstream).
+		// innermost element under it claims the whole gesture.
 		return l.kind == "back-gesture" && geometry.BoundsContains(l.hitbox.Bounds, w.mousePosition)
 	case platform.FileDropEvent:
 		return l.kind == "file-drop" && l.hitbox.IsHovered(w)

@@ -9,7 +9,7 @@ import (
 
 // showNotificationBalloon displays a tray balloon notification: a hidden
 // tray icon is added with NIF_INFO, the balloon shows, and the icon is
-// removed again (notifications in this port are fire-and-forget; the OS
+// removed again (notifications in this implementation are fire-and-forget; the OS
 // keeps the balloon on screen for its own timeout).
 //
 // Must run on the UI thread (the dispatch window receives the callback

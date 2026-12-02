@@ -323,5 +323,5 @@ func (w *Window) SupportsCustomDecorations() bool { return false }
 // StartWindowDrag is a no-op (the WM frame owns dragging).
 func (w *Window) StartWindowDrag() {}
 
-// ToggleMaximize is a no-op on the X11 port.
+// ToggleMaximize is a no-op on the X11 backend.
 func (w *Window) ToggleMaximize() {}

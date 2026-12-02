@@ -10,10 +10,10 @@
 // (a nil pointer means "not set"). Refinements are cheap to build, merge and
 // stack, which is what makes the style cascade work:
 //
-//  1. Start from [DefaultStyle] (display flex, direction row, auto sizes, ...).
-//  2. Apply the element's own refinement with [Style.Refine].
-//  3. While an interaction state is active (hover, pressed, focused) apply
-//     the state's refinement on top, again with [Style.Refine].
+// 1. Start from [DefaultStyle] (display flex, direction row, auto sizes, ...).
+// 2. Apply the element's own refinement with [Style.Refine].
+// 3. While an interaction state is active (hover, pressed, focused) apply
+// the state's refinement on top, again with [Style.Refine].
 //
 // Refine only overwrites properties that are set, and composite properties
 // (size, margin, padding, border widths, corner radii, insets, gap, overflow
@@ -29,13 +29,13 @@
 // All builder methods live on *[StyleRefinement], mutate it in place and
 // return it so calls chain. They follow Tailwind CSS naming:
 //
-//   - Hand-written methods take typed lengths or enums: W, H, P, M, SetGap,
-//     Top, Rounded, Border, Bg, TextColor, FlexCol, ItemsCenter, JustifyBetween,
-//     OverflowHidden, CursorPointer and so on (see styled.go).
-//   - Generated scale methods take no arguments and encode the value in the
-//     name: W_4, P_2, GapX_1p5, M_Neg_2, Rounded_Md, ShadowLg,
-//     TextXs. They are produced by cmd/genstyles into styled_gen.go; edit the
-//     generator, not the generated file.
+// - Hand-written methods take typed lengths or enums: W, H, P, M, SetGap,
+// Top, Rounded, Border, Bg, TextColor, FlexCol, ItemsCenter, JustifyBetween,
+// OverflowHidden, CursorPointer and so on (see styled.go).
+// - Generated scale methods take no arguments and encode the value in the
+// name: W_4, P_2, GapX_1p5, M_Neg_2, Rounded_Md, ShadowLg,
+// TextXs. They are produced by cmd/genstyles into styled_gen.go; edit the
+// generator, not the generated file.
 //
 // The numeric scale is Tailwind's: one unit is 0.25rem, so P_4 is 1rem,
 // W_64 is 16rem. The suffix "px" means one pixel, "full" means 100% of the
@@ -57,14 +57,14 @@
 //
 // # Example
 //
-//	r := style.NewStyleRefinement().
-//		Flex().FlexCol().
-//		W_64().P_4().Gap_2().
-//		BgColor(color.White()).
-//		Rounded_Md().ShadowSm().
-//		TextColor(color.Black()).TextSm()
+//	r: = style.NewStyleRefinement.
+//		Flex.FlexCol.
+//		W_64.P_4.Gap_2.
+//		BgColor(color.White).
+//		Rounded_Md.ShadowSm.
+//		TextColor(color.Black).TextSm
 //
 //	// Resolve for painting or layout:
-//	s := style.DefaultStyle()
+//	s: = style.DefaultStyle
 //	s.Refine(r)
 package style

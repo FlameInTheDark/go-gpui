@@ -2,7 +2,6 @@ package text
 
 import (
 	"math"
-	"strconv"
 
 	gc "github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/font"
@@ -10,7 +9,7 @@ import (
 	st "github.com/FlameInTheDark/go-gpui/style"
 )
 
-// TabWidthEm is the tab stop size in spaces of the current font (the upstream editor's
+// TabWidthEm is the tab stop size in spaces of the current font (the editor's
 // default tab_size).
 const TabWidthEm = 4
 
@@ -29,6 +28,10 @@ type ShapedGlyph struct {
 // ShapedRun groups glyphs sharing a font.
 type ShapedRun struct {
 	FontID FontID
+	// Width is the run's font width as a percentage of normal (0 or 100 is
+	// normal). Glyph advances are scaled by it and the painter scales the
+	// glyph sprite horizontally to match.
+	Width  float32
 	Glyphs []ShapedGlyph
 }
 
@@ -38,9 +41,14 @@ type FontRun struct {
 	Len int
 	// FontID identifies the primary font; shaping may choose fallback fonts.
 	FontID FontID
+	// LetterSpacing is the extra advance added after each glyph, in logical
+	// pixels; nil means none.
+	LetterSpacing *geometry.Pixels
+	// FontWidth is the font width percentage (0 or 100 is normal).
+	FontWidth float32
 }
 
-// LineLayout is the shaped result of one line (gpui's LineLayout).
+// LineLayout is the shaped result of one line.
 type LineLayout struct {
 	FontSize  geometry.Pixels
 	Width     geometry.Pixels
@@ -54,7 +62,7 @@ type LineLayout struct {
 	// BidiSegments carries the visual-order directional segments when the
 	// line was reordered (nil for pure-LTR lines, which keep the fast
 	// logical-order index maps). BidiBaseRTL is the resolved base
-	// direction (upstream: the shaper's bidi pass result).
+	// direction (the shaper's bidi pass result).
 	BidiSegments []Segment
 	BidiBaseRTL  bool
 }
@@ -63,7 +71,7 @@ type LineLayout struct {
 // pure-Go replacement for the harfbuzz/cosmic shaper: itemization picks
 // per-character fonts (primary first, sticky fallback spans), GSUB
 // substitutes ligatures/features, GPOS + 'kern' apply kerning, and glyph
-// positions accumulate pen deltas like upstream.
+// positions accumulate pen deltas.
 //
 // Results are cached: UI frames re-layout the same strings every redraw
 // (an editor re-shapes all visible lines twice per frame), and the shaping
@@ -78,19 +86,30 @@ func (s *System) LayoutLine(text string, fontSize geometry.Pixels, runs []FontRu
 	s.layoutCacheMU.RLock()
 	if l, ok := s.layoutCache[key]; ok {
 		s.layoutCacheMU.RUnlock()
+		s.layoutHits.Add(1)
 		return l
 	}
 	s.layoutCacheMU.RUnlock()
+	s.layoutMisses.Add(1)
 
 	l := s.layoutLineUncached(text, fontSize, runs)
 
 	s.layoutCacheMU.Lock()
 	if len(s.layoutCache) >= layoutCacheLimit {
-		s.layoutCache = map[string]*LineLayout{} // bulk reset; re-warms cheaply
+		s.layoutCache = map[layoutKey]*LineLayout{} // bulk reset; re-warms cheaply
 	}
 	s.layoutCache[key] = l
 	s.layoutCacheMU.Unlock()
 	return l
+}
+
+// LayoutCacheStats reports shaped-line cache hits and misses since start and
+// the current number of cached layouts (diagnostics for redraw profiling).
+func (s *System) LayoutCacheStats() (hits, misses int64, size int) {
+	s.layoutCacheMU.RLock()
+	size = len(s.layoutCache)
+	s.layoutCacheMU.RUnlock()
+	return s.layoutHits.Load(), s.layoutMisses.Load(), size
 }
 
 // wrapCacheKey identifies one wrap-boundaries computation. The shaped
@@ -104,7 +123,7 @@ type wrapCacheKey struct {
 }
 
 // WrapResult bundles a line's wrap boundaries with the continuation-row
-// indent (upstream IndentAdjustment::SameIndent).
+// indent (IndentAdjustment.SameIndent).
 type WrapResult struct {
 	Boundaries []WrapBoundary
 	Indent     float32
@@ -142,35 +161,107 @@ func (s *System) WrapBoundariesWithIndent(l *LineLayout, text string, wrapWidth 
 	return result
 }
 
-// layoutCacheKey builds the cache key: size, font-run fingerprint, text.
-// The fingerprint encodes run ids and byte lengths so distinct run splits
-// never collide. Built with strconv appends into a reusable buffer: this
-// runs for every visible text element on every frame (even on cache hits),
-// so the previous fmt.Sprintf path showed up in frame profiles.
-func layoutCacheKey(text string, fontSize geometry.Pixels, runs []FontRun) string {
-	b := make([]byte, 0, 24+len(text)+8*len(runs))
-	b = strconv.AppendInt(b, int64(int32(fontSize.AsF32()*4)), 10)
+// layoutCacheKey identifies a shaped line. The key is a comparable struct that
+// holds the text string directly: keys are built for every visible text
+// element on every frame (cache hits included), and the previous string key
+// allocated (and copied the text into) a fresh string per call.
+//
+// For multi-run text the run composition is folded into runsHash: mixing
+// FontID and byte length never collides for realistic run splits, and the
+// text itself is part of the key.
+type layoutKey struct {
+	sizeQ  int32 // quarter-pixel font size, as the old string key encoded
+	fontID FontID
+	nRuns  int32
+	runs   uint64
+	text   string
+	// spacingQ is the per-run letter spacing in quarter pixels (the common
+	// single-run case); widthQ is the font width percentage in quarter
+	// percent units. Both feed the multi-run hash as well.
+	spacingQ int32
+	widthQ   int32
+}
+
+const (
+	fnvOffset64 uint64 = 14695981039346656037
+	fnvPrime64  uint64 = 1099511628211
+)
+
+func letterSpacingQuarter(r *FontRun) int32 {
+	if r.LetterSpacing == nil {
+		return 0
+	}
+	return int32(r.LetterSpacing.AsF32() * 4)
+}
+
+func fontWidthQuarter(r *FontRun) int32 {
+	if r.FontWidth <= 0 {
+		return 400 // 100% in quarter percent
+	}
+	return int32(r.FontWidth * 4)
+}
+
+func layoutCacheKey(text string, fontSize geometry.Pixels, runs []FontRun) layoutKey {
+	k := layoutKey{
+		sizeQ: int32(fontSize.AsF32() * 4),
+		nRuns: int32(len(runs)),
+		text:  text,
+	}
 	if len(runs) == 1 {
-		b = append(b, '|')
-		b = strconv.AppendInt(b, int64(runs[0].FontID), 10)
-		b = append(b, '|')
-		b = strconv.AppendInt(b, int64(len(text)), 10)
-		b = append(b, '|')
-		return string(append(b, text...))
+		k.fontID = runs[0].FontID
+		k.runs = uint64(len(text))
+		k.spacingQ = letterSpacingQuarter(&runs[0])
+		k.widthQ = fontWidthQuarter(&runs[0])
+		return k
 	}
-	for _, r := range runs {
-		b = append(b, '|')
-		b = strconv.AppendInt(b, int64(r.FontID), 10)
-		b = append(b, ':')
-		b = strconv.AppendInt(b, int64(r.Len), 10)
+	h := fnvOffset64
+	for i := range runs {
+		r := &runs[i]
+		h = (h ^ uint64(r.FontID)) * fnvPrime64
+		h = (h ^ uint64(uint32(r.Len))) * fnvPrime64
+		h = (h ^ uint64(uint32(letterSpacingQuarter(r)))) * fnvPrime64
+		h = (h ^ uint64(uint32(fontWidthQuarter(r)))) * fnvPrime64
 	}
-	b = append(b, '|')
-	return string(append(b, text...))
+	k.runs = h
+	return k
+}
+
+// runAttributes expands per-run letter spacing and font width into
+// per-byte arrays, following the same byte ranges as itemize.
+func runAttributes(text string, runs []FontRun) (spacing, width []float32) {
+	spacing = make([]float32, len(text))
+	width = make([]float32, len(text))
+	i := 0
+	for ri := range runs {
+		r := &runs[ri]
+		end := i + r.Len
+		if end > len(text) {
+			end = len(text)
+		}
+		ls := float32(0)
+		if r.LetterSpacing != nil {
+			ls = r.LetterSpacing.AsF32()
+		}
+		w := r.FontWidth
+		if w <= 0 {
+			w = 100
+		}
+		for j := i; j < end; j++ {
+			spacing[j] = ls
+			width[j] = w
+		}
+		i = end
+	}
+	for j := i; j < len(text); j++ {
+		width[j] = 100
+	}
+	return spacing, width
 }
 
 func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs []FontRun) *LineLayout {
 	// Expand font runs to per-rune font ids with fallback.
 	runeFonts := s.itemize(text, runs)
+	runeSpacing, runeWidth := runAttributes(text, runs)
 
 	// Build clusters: one shaping unit per grapheme-ish cluster (base rune
 	// + combining marks).
@@ -200,7 +291,7 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 
 	// shapeSpan runs the OpenType pipeline over a same-font cluster span and
 	// appends its glyphs to entries at the current pen position.
-	shapeSpan := func(fontID FontID, cls []cluster, pen float32) float32 {
+	shapeSpan := func(fontID FontID, width, spacing float32, cls []cluster, pen float32) float32 {
 		if len(cls) == 0 {
 			return pen
 		}
@@ -208,8 +299,12 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 		if face == nil {
 			return pen
 		}
-		run := &ShapedRun{FontID: fontID}
+		run := &ShapedRun{FontID: fontID, Width: width}
 		runOrder = append(runOrder, run)
+		widthScale := width / 100
+		if width <= 0 {
+			widthScale = 1
+		}
 
 		sh := newShaper(face)
 		for _, cl := range cls {
@@ -238,22 +333,24 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 				entryOf[i] = -1
 				continue
 			}
-			adv := (float32(face.Advance(b.gid)) + float32(b.xAdvance)) * scale
+			adv := (float32(face.Advance(b.gid)) + float32(b.xAdvance)) * scale * widthScale
 			if b.attached {
 				// Attached marks take their position from the base; they do
-				// not advance the pen.
+				// not advance the pen and never receive letter spacing.
 				adv = 0
+			} else {
+				adv += spacing
 			}
 			entryOf[i] = len(entries)
 			entries = append(entries, glyphEntry{
 				run: run,
 				g: ShapedGlyph{
 					ID:       uint32(b.gid),
-					Position: geometry.Point[geometry.Pixels]{X: geometry.Px(pen + float32(b.xPlacement)*scale), Y: geometry.Px(-float32(b.yPlacement) * scale)},
+					Position: geometry.Point[geometry.Pixels]{X: geometry.Px(pen + float32(b.xPlacement)*scale*widthScale), Y: geometry.Px(-float32(b.yPlacement) * scale)},
 					Index:    b.cluster,
 					IsEmoji:  isEmoji,
 				},
-				pos:  pen + float32(b.xPlacement)*scale,
+				pos:  pen + float32(b.xPlacement)*scale*widthScale,
 				adv:  adv,
 				orig: len(entries),
 				base: -1,
@@ -262,7 +359,7 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 			if b.attached {
 				if e := entryOf[b.baseIdx]; e >= 0 {
 					entries[len(entries)-1].base = e
-					entries[len(entries)-1].dx = float32(b.attachDX)*scale + float32(b.xPlacement)*scale
+					entries[len(entries)-1].dx = (float32(b.attachDX) + float32(b.xPlacement)) * scale * widthScale
 					entries[len(entries)-1].dy = -(float32(b.attachDY) + float32(b.yPlacement)) * scale
 				}
 			}
@@ -276,9 +373,11 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 	// invisible).
 	pen := float32(0)
 	spanFont := FontID(-1)
+	spanSpacing := float32(0)
+	spanWidth := float32(100)
 	var spanClusters []cluster
 	flushSpan := func() {
-		pen = shapeSpan(spanFont, spanClusters, pen)
+		pen = shapeSpan(spanFont, spanWidth, spanSpacing, spanClusters, pen)
 		spanClusters = nil
 	}
 	for _, cl := range clusters {
@@ -312,9 +411,13 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 			continue
 		}
 		fontID := runeFonts[cl.start]
-		if fontID != spanFont {
+		clSpacing := runeSpacing[cl.start]
+		clWidth := runeWidth[cl.start]
+		if fontID != spanFont || clSpacing != spanSpacing || clWidth != spanWidth {
 			flushSpan()
 			spanFont = fontID
+			spanSpacing = clSpacing
+			spanWidth = clWidth
 		}
 		spanClusters = append(spanClusters, cl)
 		if face := s.Face(fontID); face != nil {
@@ -329,7 +432,7 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 	}
 	flushSpan()
 
-	// --- BiDi: reorder into visual order (upstream: cosmic-text's
+	// --- BiDi: reorder into visual order (the text shaper's
 	// bidi pass inside the shaper). The base direction comes from the
 	// first strong character; ReorderLine yields the visual segment
 	// order. Pure-LTR lines keep the shaped order untouched; lines
@@ -436,7 +539,7 @@ func (s *System) layoutLineUncached(text string, fontSize geometry.Pixels, runs 
 }
 
 // itemize assigns each rune a font id: the run's font if it covers the
-// rune, else the first covering fallback (sticky spans like cosmic-text).
+// rune, else the first covering fallback (sticky spans like the text shaper).
 func (s *System) itemize(text string, runs []FontRun) []FontID {
 	out := make([]FontID, len(text))
 	var fallbacks []FontID
@@ -683,7 +786,7 @@ func isCombiningMark(r rune) bool {
 	return false
 }
 
-// TextRun is gpui's TextRun: one styled span for painting.
+// TextRun is one styled span for painting.
 type TextRun struct {
 	Len             int // UTF-8 bytes
 	Font            font.Font
@@ -691,6 +794,9 @@ type TextRun struct {
 	BackgroundColor *gc.Hsla
 	Underline       *st.UnderlineStyle
 	Strikethrough   *st.StrikethroughStyle
+	// LetterSpacing is the extra advance between characters in logical
+	// pixels; nil means none.
+	LetterSpacing *geometry.Pixels
 }
 
 // scriptForRune maps a rune to its OpenType script tag (the first strong

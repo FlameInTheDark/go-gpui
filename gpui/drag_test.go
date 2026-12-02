@@ -12,7 +12,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/platform/headless"
 )
 
-// dragView records whether move events report Dragging().
+// dragView records whether move events report Dragging.
 type dragView struct {
 	moveDragging *bool
 }
@@ -31,7 +31,7 @@ func (d *dragView) Render(w *gpui.Window, cx *app.App) gpui.Element {
 
 // TestHandleInputStampsPressedButton verifies that the window tracks held
 // buttons across down/up and stamps MouseMoveEvent.PressedButton, so
-// Dragging() works on platforms whose move events carry no button state
+// Dragging works on platforms whose move events carry no button state
 // (win32) — the mechanism behind editor drag-to-select.
 func TestHandleInputStampsPressedButton(t *testing.T) {
 	hp := headless.New(geometry.SizePixels(400, 300))

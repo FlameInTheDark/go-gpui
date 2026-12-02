@@ -10,7 +10,7 @@ this document goes one level down.
 your app            elements/style/layout        gpui                  render                     platform
 -----------         -----------------------      ----                  ------                     --------
 taskList state  ->  Div/Text/List element tree  Window draw cycle  -> Scene (quads, sprites,   auto -> win32 + D3D11
-(update+notify)     (flexbox layout via taffy)   (prepaint/paint)      paths, shadows)            port     x11 / wayland blit
+(update+notify)     (flexbox layout engine)      (prepaint/paint)      paths, shadows)            backend  x11 / wayland blit
                                                                                         |
                                                                                    Rasterizer (CPU)  <- headless + fallback
 ```
@@ -38,9 +38,9 @@ layout/text/raster caches make that affordable. Nothing diffs trees.
 | `geometry` | Typed units: `Pixels` (logical), `DevicePixels` (physical), `Rems`; points, sizes, bounds, edges, matrices. All layout math is unit-safe arithmetic. |
 | `color` | `Rgba`/`Hsla`, Oklab gradients, palette, backgrounds (solid, gradient, patterns). |
 | `font`, `text`, `text/sfnt` | The text stack (below). |
-| `style` | `StyleRefinement` — the cascade of properties elements style themselves with; ~190 generated builder methods (Tailwind-style names) forward onto it. |
-| `layout` | Flexbox + block + grid, ported from the taffy algorithms: parametrized axes, intrinsic sizing, min/max, percentages, absolute children. |
-| `app` | The reactive core: entities (slotmap with generation tags), contexts, the six-effect queue (notify/emit/refresh/defer/…), observers, subscriptions, priority background tasks. |
+| `style` | `StyleRefinement` — the cascade of properties elements style themselves with; roughly 1,900 generated builder methods (Tailwind-style names) forward onto it. |
+| `layout` | Flexbox + block + grid layout: parametrized axes, intrinsic sizing, min/max, percentages, absolute children. |
+| `app` | The reactive core: entities (slotmap with generation tags), contexts, the six-effect queue (`Notify`, `Emit`, `RefreshWindows`, `NotifyGlobalObservers`, `Defer`, `EntityCreated`), observers, subscriptions, priority background tasks. |
 | `gpui` | Application and typed root views (`OpenView`); draw-cycle phases, focus, hitboxes and listener dispatch, painting helpers, prompts, zoom, gestures, accessibility tree, debug overlay. |
 | `elements` | The widget kit: `Div`, `Text`, `Canvas`, `Img`, `Svg`, `List`, `UniformList`, `Anchored`, `Deferred`, tooltips, menu bar. |
 | `render` | The scene graph and everything that turns it into pixels: sprite atlas, path builder, GPU instance builder, the software rasterizer, shadows and gradient math. |
@@ -53,12 +53,12 @@ layout/text/raster caches make that affordable. Nothing diffs trees.
 
 ## The draw cycle in detail
 
-`Window.Draw()` (in `gpui/window.go`) is the heart:
+`Window.Draw()` is the heart:
 
 1. **Next-frame callbacks** run (`runNextFrameCallbacks` — the
-   `on_next_frame` hook for animations).
+   `OnNextFrame` hook for animations).
 2. **Layout request + compute** — every element builds a layout node
-   (`layout.NewTree`); taffy-style algorithms resolve sizes. Container
+   (`layout.NewTree`); flexbox and grid algorithms resolve sizes. Container
    subtrees are memoized per pass.
 3. **Prepaint** — elements resolve per-frame state that depends on final
    bounds: hover hit-testing, drag overlays, tooltips, deferred draw
@@ -72,8 +72,7 @@ layout/text/raster caches make that affordable. Nothing diffs trees.
    cursor applied, accessed entities recorded for invalidation routing.
 
 Input is dispatched *between* frames against the previous frame's
-hitboxes — the same model as upstream gpui — so handlers always see a
-consistent frame.
+hitboxes, so handlers always see a consistent frame.
 
 ## The reactive core (`app`)
 
@@ -82,8 +81,8 @@ tag. `WindowHandle[T].View` is a generation-checked handle: if the
 entity is released, the handle resolves to nothing instead of
 dangling.
 
-Effects flow through one FIFO queue with deduplication, in upstream's
-exact order: `Notify` (view dirty → redraw), `Emit` (event to
+Effects flow through one FIFO queue with deduplication, in a fixed
+order: `Notify` (view dirty → redraw), `Emit` (event to
 subscribers), `RefreshWindows`, `NotifyGlobalObservers`, `Defer`,
 `EntityCreated`. An update's effects flush after the closure returns;
 a `Notify` during a draw flushes as a catch-up frame immediately after
@@ -117,7 +116,7 @@ sprite references, and path/curve/paint buffers.
 
 - **Direct3D 11** (`platform/windows/d3d11.go`) — COM interfaces are
   called through hand-audited vtable slots over `syscall`; the HLSL
-  shaders port the reference WGSL: instanced quad expansion, per-pixel
+  shaders implement the same shading math: instanced quad expansion, per-pixel
   SDF coverage, dashed borders, analytic (Levien-style) shadows, wavy
   underlines, Oklab/sRGB gradients with Bayer dithering. Presentation
   is a flip-model swap chain with vsync, driven exclusively from the
@@ -148,7 +147,7 @@ across monitors.
 - **headless** — renders to memory, dispatches synthetic input; the
   window tests and `--headless` example smoke modes use it.
 
-Platform features are not at parity with each other or with Rust GPUI.
+Platform features are not at parity with each other.
 The Go runtime has no native macOS backend. Linux presentation is software;
 the Windows backend can use Direct3D 11. Features such as native file
 dialogs, close vetoes, and IME vary by backend. The framework provides an
@@ -166,12 +165,12 @@ Where the frame budget goes and what the framework does about it:
 - **Presentation** — input floods coalesce into one GPU frame per
   paint; the post-dispatch redraw is skipped when the effect flush
   already drew.
-- The debug overlay (`--debug` / `GPUI_DEBUG=1`) shows FPS, frame times
-  and per-frame primitive counts; `--scene FILE` dumps the raw scene.
+- The debug overlay (`SetDebugOverlay(true)` or `GPUI_DEBUG=1`) shows FPS,
+  frame times and per-frame primitive counts.
 
 See [Performance and profiling](performance.md) for repeatable benchmarks,
 measured results, and the next hotspots to investigate.
 
 ## Testing strategy
 
-Run `go test ./...` for the full suite, or `go test . ./app ./gpui ./elements ./examples/tutorial` for the main API and UI tests. Window tests use the headless backend for pixel assertions and synthetic input. Some text tests assume specific system fonts (e.g. DejaVu Sans). See the [headless testing guide](tutorial.md#5-test-without-a-display) to write your own.
+Run `go test ./...` for the full suite, or `go test . ./app ./gpui ./elements ./examples/tutorial` for the main API and UI tests. Window tests use the headless backend for pixel assertions and synthetic input. Some text tests assume specific system fonts (e.g. DejaVu Sans). See the [headless testing guide](tutorial.md#9-test-without-a-display) to write your own.

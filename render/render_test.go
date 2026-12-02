@@ -1,6 +1,7 @@
 package render
 
 import (
+	"math"
 	"testing"
 
 	gc "github.com/FlameInTheDark/go-gpui/color"
@@ -88,7 +89,7 @@ func TestLayersHoistAboveSiblings(t *testing.T) {
 	fg := gc.RGB(0xff0000).Hsla()
 	// A full-size quad painted after the layer pop must still be BELOW the
 	// layer's contents (the layer got its order when it opened... actually
-	// upstream semantics: layer contents paint above everything painted
+	// this implementation semantics: layer contents paint above everything painted
 	// before pop_layer at the same level, in layer-open order).
 	scene.InsertQuad(quadAt(0, 0, 20, 20, bg))
 	scene.PushLayer()
@@ -275,6 +276,31 @@ func TestPathFillRectangle(t *testing.T) {
 	approx(t, "inside path", pa, 1)
 	_, _, _, pa = pixel(img, 2, 2)
 	approx(t, "outside path", pa, 0)
+}
+
+// TestPathCircleStaysCircular locks in round circles: the earlier
+// quadratic-only approximation placed quadrant endpoints outside the radius
+// and flattened the top/bottom edges, so 16px lucide icons (alert badges,
+// check/info circles) rendered as hexagons.
+func TestPathCircleStaysCircular(t *testing.T) {
+	pb := NewPathBuilder()
+	pb.AddCircle(geometry.Point[float32]{X: 20, Y: 20}, 12)
+	path, ok := pb.Build()
+	if !ok {
+		t.Fatal("circle path rejected")
+	}
+	for _, c := range path.Curves {
+		for i := 0; i <= 16; i++ {
+			u := float32(i) / 16
+			x := c.P0.X + c.B.X*u + c.A.X*u*u
+			y := c.P0.Y + c.B.Y*u + c.A.Y*u*u
+			dx, dy := x-20, y-20
+			dist := float32(math.Sqrt(float64(dx*dx + dy*dy)))
+			if dist < 11.5 || dist > 12.5 {
+				t.Fatalf("circle curve leaves radius: point (%v,%v) distance %v", x, y, dist)
+			}
+		}
+	}
 }
 
 func TestPathFillCircleAndEvenOdd(t *testing.T) {

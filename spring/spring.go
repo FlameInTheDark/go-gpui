@@ -1,4 +1,4 @@
-// Package spring ports gpui's spring animation physics: an exact analytic
+// Package spring implements spring animation physics: an exact analytic
 // integrator for the damped harmonic oscillator (frame-rate independent),
 // plus AnimationPhase interpolation helpers.
 package spring
@@ -8,8 +8,12 @@ import (
 	"time"
 )
 
-// CriticalDampingTolerance matches upstream.
+// CriticalDampingTolerance is the tolerance for treating a spring as settled.
 const CriticalDampingTolerance = 1e-4
+
+// DefaultEpsilon is the default settling tolerance in the spring's scalar
+// coordinate space (DEFAULT_SPRING_EPSILON).
+const DefaultEpsilon = float32(0.001)
 
 // Config describes a damped spring. Construct it with NewConfig to normalize
 // invalid parameters; the zero value is not a valid spring configuration.
@@ -104,6 +108,61 @@ func (c Config) Step(state State, target float32, dt time.Duration) State {
 	return State{Position: p1, Velocity: v1}
 }
 
+// Propagator returns the exact state-transition matrix for a constant target
+// over dt seconds (SpringConfig.propagator). The matrix maps
+// (displacement, velocity) to the next (displacement, velocity) and may be
+// reused by many springs sharing a configuration and frame delta.
+func (c Config) Propagator(dt float32) [2][2]float32 {
+	omega0, zeta := c.Canonical()
+	if zeta < 1-CriticalDampingTolerance {
+		decay := zeta * omega0
+		damped := omega0 * math.Sqrt(1-zeta*zeta)
+		exp := math.Exp(-decay * float64(dt))
+		sine, cosine := math.Sincos(damped * float64(dt))
+		sineOverFrequency := sine / damped
+		return [2][2]float32{
+			{
+				float32(exp * (cosine + decay*sineOverFrequency)),
+				float32(exp * sineOverFrequency),
+			},
+			{
+				float32(-exp * omega0 * omega0 * sineOverFrequency),
+				float32(exp * (cosine - decay*sineOverFrequency)),
+			},
+		}
+	}
+	if zeta > 1+CriticalDampingTolerance {
+		root := math.Sqrt(zeta*zeta - 1)
+		rootSum := zeta + root
+		slow := -omega0 / rootSum
+		fast := -omega0 * rootSum
+		denominator := slow - fast
+		slowExp := math.Exp(slow * float64(dt))
+		fastExp := math.Exp(fast * float64(dt))
+		return [2][2]float32{
+			{
+				float32((-fast*slowExp + slow*fastExp) / denominator),
+				float32((slowExp - fastExp) / denominator),
+			},
+			{
+				float32(slow * fast * (fastExp - slowExp) / denominator),
+				float32((slow*slowExp - fast*fastExp) / denominator),
+			},
+		}
+	}
+	exp := math.Exp(-omega0 * float64(dt))
+	return [2][2]float32{
+		{
+			float32(exp * (1 + omega0*float64(dt))),
+			float32(exp * float64(dt)),
+		},
+		{
+			float32(-exp * omega0 * omega0 * float64(dt)),
+			float32(exp * (1 - omega0*float64(dt))),
+		},
+	}
+}
+
 // StepRamp advances towards a linearly moving target (first-order hold).
 func (c Config) StepRamp(state State, target, targetVelocity float32, dt time.Duration) State {
 	// Steady-state lag: x_ss = target + 2*zeta*v/omega0.
@@ -123,7 +182,7 @@ func (c Config) IsSettled(state State, target, epsilon float32) bool {
 		math.Abs(float64(state.Velocity)) <= float64(epsilon)*omega0
 }
 
-// SettleTime returns a conservative upper bound (upstream settle_time).
+// SettleTime returns a conservative upper bound (settle_time).
 func (c Config) SettleTime(state State, target, epsilon float32) time.Duration {
 	omega0, zeta := c.Canonical()
 	if omega0 == 0 {
@@ -149,11 +208,11 @@ func (c Config) SettleTime(state State, target, epsilon float32) time.Duration {
 	if amp == 0 {
 		return 0
 	}
-	return time.Duration(math.Log(float64(amp)/math.Max(float64(epsilon), 1e-12)/lambda)*1e9) * time.Nanosecond
+	return time.Duration(math.Log(float64(amp)/math.Max(float64(epsilon), 1e-12))/lambda*1e9) * time.Nanosecond
 }
 
 // SampledEasing adapts the spring to a duration-based easing function:
-// it returns the duration and a progress->value function (upstream
+// it returns the duration and a progress->value function (
 // sampled_easing).
 func (c Config) SampledEasing(epsilon float32) (time.Duration, func(float32) float32) {
 	d := c.SettleTime(State{Position: 0, Velocity: 0}, 1, epsilon)
@@ -214,3 +273,27 @@ func (p Phase) InterpolateClamped(to Phase, t float32) Phase {
 func (p Phase) InterpolateBetween(from, to Phase, t float32) Phase {
 	return Phase(float32(from) + (float32(to)-float32(from))*t)
 }
+
+// SpringConfig is the name for Config.
+type SpringConfig = Config
+
+// SpringState is the name for State.
+type SpringState = State
+
+// SpringPlayback controls how a spring animation advances and resolves its
+// presentation value (SpringPlayback).
+type SpringPlayback uint8
+
+const (
+	// SpringRunning advances toward the latest target, preserving velocity
+	// across retargets.
+	SpringRunning SpringPlayback = iota
+	// SpringPaused holds the current position and velocity until resumed.
+	SpringPaused
+	// SpringStopped holds the current position and discards velocity.
+	SpringStopped
+	// SpringCompleted snaps to the latest target and discards velocity.
+	SpringCompleted
+	// SpringCancelled returns to the initial value and discards velocity.
+	SpringCancelled
+)

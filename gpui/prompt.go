@@ -12,7 +12,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/text"
 )
 
-// PromptLevel is the severity of a modal prompt (upstream PromptLevel).
+// PromptLevel is the severity of a modal prompt (PromptLevel).
 type PromptLevel uint8
 
 const (
@@ -24,7 +24,7 @@ const (
 	PromptLevelCritical PromptLevel = 2
 )
 
-// PromptAction is one answer of a prompt (upstream PromptAction: the label
+// PromptAction is one answer of a prompt (PromptAction: the label
 // of a response button; the response index is the action's position).
 type PromptAction struct {
 	// Label is the button text.
@@ -34,7 +34,7 @@ type PromptAction struct {
 // NewPromptAction builds an action from its label.
 func NewPromptAction(label string) PromptAction { return PromptAction{Label: label} }
 
-// PromptResponse is the answer channel of a prompt (upstream
+// PromptResponse is the answer channel of a prompt (
 // PromptResponse { index, changed }). Index reports the chosen action's
 // position once answered; Changed signals when the prompt is answered or
 // superseded by a newer prompt.
@@ -84,9 +84,9 @@ func (r *PromptResponse) supersede() {
 	}
 }
 
-// PromptInputResponse is the answer channel of a text-input prompt
-// (upstream prompt_for_input's Task<Option<String>>). Value reports the
-// entered string once committed; cancelled prompts stay unanswered.
+// PromptInputResponse is the answer channel of a text-input prompt.
+// Value reports the entered string once committed; cancelled prompts stay
+// unanswered.
 type PromptInputResponse struct {
 	mu      sync.Mutex
 	value   string
@@ -131,8 +131,8 @@ func (r *PromptInputResponse) supersede() {
 	}
 }
 
-// promptLayer is one open prompt (upstream window.prompts is a stack of
-// layers; this port keeps the stack in Window.prompts).
+// promptLayer is one open prompt (window.prompts is a stack of
+// layers; this implementation keeps the stack in Window.prompts).
 type promptLayer struct {
 	level   PromptLevel
 	title   string
@@ -170,8 +170,8 @@ type promptLayer struct {
 	blinkVisible bool
 }
 
-// promptID deduplicates identical prompts (upstream compares the prompt
-// view; this port compares the tuple).
+// promptID deduplicates identical prompts (compares the prompt
+// view; this implementation compares the tuple).
 func (p *promptLayer) promptID() string {
 	id := string(rune('0'+p.level)) + "|" + p.title + "|" + p.message + "|" + p.detail
 	for _, a := range p.actions {
@@ -181,14 +181,14 @@ func (p *promptLayer) promptID() string {
 }
 
 // ---------------------------------------------------------------------------
-// Window API (upstream Window::prompt / prompt_for_input / dismiss_prompt /
+// Window API (Window.prompt / prompt_for_input / dismiss_prompt /
 // prompt_answer)
 // ---------------------------------------------------------------------------
 
 // Prompt opens a modal in-app dialog with the given level, title, message,
-// detail and actions (upstream Window::prompt). It returns the response
+// detail and actions (Window.prompt). It returns the response
 // handle, or nil when an identical prompt is already open on the top
-// layer (upstream returns Option::None for a duplicate prompt view).
+// layer (returns Option.None for a duplicate prompt view).
 //
 // The dialog renders centered above everything; number keys 1..n pick an
 // action, Enter picks the first, Escape picks the last (cancel
@@ -211,7 +211,7 @@ func (w *Window) Prompt(level PromptLevel, title, message, detail string, action
 }
 
 // PromptForInput opens a modal dialog with a single-line text input
-// (upstream Window::prompt_for_input). The returned response commits the
+// (Window.prompt_for_input). The returned response commits the
 // entered value on Enter; Escape cancels (never commits). defaultValue
 // pre-fills the field.
 func (w *Window) PromptForInput(level PromptLevel, title, message, detail, placeholder, defaultValue string) *PromptInputResponse {
@@ -234,7 +234,7 @@ func (w *Window) PromptForInput(level PromptLevel, title, message, detail, place
 
 func (w *Window) pushPromptLayer(layer *promptLayer) *PromptResponse {
 	w.supersedePrompts()
-	// Deduplicate an identical top prompt (upstream re-uses the view).
+	// Deduplicate an identical top prompt (re-uses the view).
 	if n := len(w.prompts); n > 0 && w.prompts[n-1].promptID() == layer.promptID() {
 		return nil
 	}
@@ -252,7 +252,7 @@ func (w *Window) pushInputPromptLayer(layer *promptLayer) *PromptInputResponse {
 }
 
 // supersedePrompts closes every open response's changed channel: a new
-// prompt supersedes all older ones (upstream invalidates the old tasks).
+// prompt supersedes all older ones (invalidates the old tasks).
 func (w *Window) supersedePrompts() {
 	for _, p := range w.prompts {
 		if p.response != nil {
@@ -272,7 +272,7 @@ func (w *Window) afterPromptChange() {
 }
 
 // DismissPrompt closes the prompt at the given layer and returns its
-// response with the chosen answer (upstream Window::dismiss_prompt). The
+// response with the chosen answer (Window.dismiss_prompt). The
 // response is nil when no prompt occupies the layer.
 func (w *Window) DismissPrompt(layer int) *PromptResponse {
 	if layer < 0 || layer >= len(w.prompts) {
@@ -286,7 +286,7 @@ func (w *Window) DismissPrompt(layer int) *PromptResponse {
 }
 
 // PromptAnswer returns the current answer of the prompt at the given
-// layer without closing it (upstream Window::prompt_answer).
+// layer without closing it (Window.prompt_answer).
 func (w *Window) PromptAnswer(layer int) *PromptResponse {
 	if layer < 0 || layer >= len(w.prompts) {
 		return nil
@@ -310,8 +310,7 @@ func (w *Window) answerPrompt(layer *promptLayer, index int) {
 	if layer.response != nil {
 		layer.response.answer(index)
 		// Finalize: close the changed channel so waiters blocked on it
-		// (the response-is-ready contract callers rely on) wake up. Upstream
-		// resolves the Task; Changed() is this port's completion signal, so it
+		// (the response-is-ready contract callers rely on) wake up. Changed is the completion signal, so it
 		// must fire on the answer too, not only on supersession.
 		layer.response.supersede()
 	}
@@ -670,7 +669,7 @@ func (p *promptDialog) computeGeometry(w *Window, bounds geometry.Bounds[geometr
 	buttonH := rem * 1.9
 	cardH := pad + titleH + msgH + detailH + inputH + buttonH + pad
 
-	// Center the card in the window (upstream centers prompts).
+	// Center the card in the window (centers prompts).
 	cx := bounds.Size.Width.AsF32()
 	cy := bounds.Size.Height.AsF32()
 	ox := (cx - cardW) / 2
@@ -833,7 +832,7 @@ func (p *promptDialog) Paint(w *Window) {
 }
 
 // promptNumberBadge paints the small action index digit left of the label
-// (upstream prompts annotate buttons with their number key) and returns
+// (prompts annotate buttons with their number key) and returns
 // the label x adjusted for the badge.
 func promptNumberBadge(w *Window, labelX float32, rect geometry.Bounds[geometry.Pixels], index int, color gc.Hsla, rem float32) float32 {
 	digit := string(rune('1' + index))
@@ -869,7 +868,7 @@ func solidQuadStyle(bg gc.Hsla) style.Style {
 }
 
 // ---------------------------------------------------------------------------
-// Overlay integration (upstream draw(): prompts render above the active
+// Overlay integration (draw: prompts render above the active
 // drag and tooltip)
 // ---------------------------------------------------------------------------
 

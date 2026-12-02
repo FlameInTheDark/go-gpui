@@ -1,55 +1,146 @@
-# Documentation
+# go-gpui documentation
 
-New to go-gpui? Start with the [quick start](../README.md#quick-start), then
-follow the [tutorial](tutorial.md) to build and test an interactive UI. For a
-working program, browse the [examples](examples.md). The [Go API reference](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui)
-lists exported types and methods; use the package links below to jump directly
-to the relevant API.
+go-gpui is a pure-Go toolkit for desktop user interfaces. You describe a frame
+as a tree of elements, style that tree with ordinary Go method calls, and let the
+window turn it into pixels. There is no markup language, no separate styling build
+step, and no cgo.
 
-## Find a feature
+This documentation is split by topic and by package so you can read it front to
+back or jump straight to the part you need.
 
-| I want to… | Start here |
+## Start here
+
+| If you want to… | Read |
 | --- | --- |
-| Open one window and build a UI | [Quick start](../README.md#quick-start), [root API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui) |
-| Manage typed view state or multiple windows | [Tutorial: typed views](tutorial.md#3-move-growing-state-into-a-typed-view), [`gpui` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/gpui) |
-| Send signals or observe state changes | [State, events, and goroutines](reactivity.md), [`app` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/app) |
-| Update a UI after background work | [Worker results and the UI thread](reactivity.md#worker-results-and-the-ui-thread) |
-| Add boxes, labels, images, SVG or custom drawing | [Elements and styling](elements.md), [`elements` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/elements), [examples](examples.md) |
-| Style, size and lay out elements | [Tutorial: render a tree](tutorial.md#1-render-a-tree-of-elements), [`style` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/style), [`layout` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/layout) |
-| Handle clicks, keyboard focus and input | [Tutorial: handle clicks](tutorial.md#2-handle-clicks), [task-list example](../examples/tutorial/main.go) |
-| Display a long scrolling list | [Virtual-list example](../examples/listdemo/main.go), [`List`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/elements#List), [`UniformList`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/elements#UniformList) |
-| Display, shape or measure text; load fonts | [Text and fonts](text.md), [`text` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/text) |
-| Configure shortcuts and actions | [Actions and key bindings](keymaps.md), [`keymap` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/keymap), [`action` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/action) |
-| Use prompts, menus, zoom or gestures | [`gpui` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/gpui), [`gestures` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/gestures), [examples](examples.md) |
-| Test without a display or capture a PNG | [Platforms and headless testing](platform.md#headless-tests), [tutorial](tutorial.md#5-test-without-a-display), [debugging rendering](examples.md#debugging-rendering) |
-| Understand rendering and the platform backends | [Architecture](architecture.md), [`render` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/render), [`platform` API](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform) |
-| Investigate performance | [Performance and profiling](performance.md) |
+| Build and run your first window | [Getting started](getting-started.md) |
+| Build a complete interactive app step by step | [Tutorial: a task list](tutorial.md) |
+| Understand applications, windows and views | [Applications and windows](windows.md) |
+| Look up an element or a builder method | [Elements](elements.md) |
+| Lay out a page | [Layout](layout.md) |
+| Colors, borders, shadows, hover states | [Styling](styling.md) |
+| Clicks, keys, focus, drag and drop | [Events and input](events.md) |
+| State, observers and background work | [State and reactivity](reactivity.md) |
+| Keyboard shortcuts and commands | [Actions and keymaps](keymaps.md) |
+| Text, fonts and text input | [Text and fonts](text.md) |
+| Custom drawing and images | [Rendering](rendering.md) |
+| Transitions, springs and frame animation | [Animation](animation.md) |
+| Native backends, dialogs and the clipboard | [Platforms](platform.md) |
+| Test a UI without a display | [Testing](testing.md) |
+| Understand the frame pipeline | [Architecture](architecture.md) |
+| Make an app fast | [Performance](performance.md) |
+| Fix a problem | [Troubleshooting](troubleshooting.md) |
+| Browse complete programs | [Examples](examples.md) |
+| Understand versioning and releases | [Releases and versioning](releases.md) |
 
-## Package directory
+The API reference is published on
+[pkg.go.dev](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui). The
+[API map](api-reference.md) in this directory groups the exported API by package
+and links each group to the guide that explains it.
 
-These packages are part of the module `github.com/FlameInTheDark/go-gpui`.
-Most applications start with the root package and only import lower-level
-packages as needed. Package links below lead to Go documentation.
+## The model in one page
 
-| Package | Responsibility |
-| --- | --- |
-| [root](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui) | Convenience API for a single native window and common elements, colors and lengths. |
-| [`gpui`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/gpui) | Applications, windows, typed views, focus, input dispatch, prompts and painting. |
-| [`app`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/app) | Entities, contexts, effects, observers, events and executors. |
-| [`elements`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/elements) | UI building blocks, including containers, text, images, canvas and lists. |
-| [`style`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/style) | Style refinements, text styles and builder methods. |
-| [`layout`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/layout) | Layout tree and flex, block and grid algorithms. |
-| [`geometry`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/geometry) | Pixels, lengths, points, bounds and other geometry. |
-| [`color`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/color) | Colors, conversions, backgrounds and gradients. |
-| [`font`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/font), [`text`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/text), [`text/sfnt`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/text/sfnt) | Font descriptions, text shaping and rasterization, and font-file parsing. |
-| [`render`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/render) | Scenes, primitives, sprite atlases and rasterization. |
-| [`platform`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform) | Backend interfaces, window options and platform input events. |
-| [`platform/auto`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform/auto) | Select a native backend for the current platform. |
-| [`platform/headless`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform/headless) | In-memory windows for testing, synthetic input and snapshots. |
-| [`platform/windows`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform/windows), [`platform/x11`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform/x11), [`platform/wayland`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/platform/wayland) | OS-specific window and rendering backends. Availability and features vary by backend. |
-| [`keymap`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/keymap), [`action`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/action) | Keystrokes, bindings and named actions. |
-| [`gestures`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/gestures) | Gesture recognition. |
-| [`spring`](https://pkg.go.dev/github.com/FlameInTheDark/go-gpui/spring) | Spring animation calculations. |
+A go-gpui program has three layers.
 
-For package relationships and the frame lifecycle, read [Architecture](architecture.md).
-For version notes, see [Releases](releases.md).
+1. **State.** Plain Go values owned by the application. State lives outside the
+   element tree, usually in a struct called a *view*.
+2. **Elements.** A function builds a fresh tree every frame from the current
+   state. Elements are cheap values; the framework lays out and paints the tree
+   from scratch rather than diffing it.
+3. **Window and platform.** The window runs layout, paint and input dispatch on
+   the UI goroutine, then hands a `render.Scene` to the platform backend
+   (Direct3D 11 on Windows, a software rasterizer on Linux, or the headless
+   backend in tests).
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	gpui "github.com/FlameInTheDark/go-gpui"
+)
+
+func main() {
+	count := 0
+	err := gpui.Run(
+		gpui.WindowOptions{Title: "Counter"},
+		func(w *gpui.Window) gpui.Element {
+			return gpui.Column(
+				gpui.Text(fmt.Sprintf("Count: %d", count)),
+				gpui.Div(gpui.Text("Add one")).
+					P_2().Rounded_Md().BgColor(gpui.RGB(0x2563eb)).
+					TextColor(gpui.RGB(0xffffff)).CursorPointer().
+					OnClick(func(_ gpui.ClickEvent, w *gpui.Window) {
+						count++
+						w.Refresh()
+					}),
+			).Size_Full().ItemsCenter().JustifyCenter().Gap_2().
+				BgColor(gpui.RGB(0x18212f)).
+				TextColor(gpui.RGB(0xffffff))
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Three rules cover most of the toolkit:
+
+- Build elements **inside** the render function. A tree built once and reused
+  across frames holds stale state.
+- Change state in **event handlers**, then call `Window.Refresh` (or notify the
+  entity that owns the state) so the window draws again.
+- Touch the UI only on the **UI goroutine**. Worker goroutines hand results back
+  through the platform dispatcher; see [State and reactivity](reactivity.md).
+
+## Package guide
+
+The module is `github.com/FlameInTheDark/go-gpui`. Most apps import the root
+package and a few subpackages.
+
+| Package | Import path | Guide |
+| --- | --- | --- |
+| Root | `github.com/FlameInTheDark/go-gpui` | [Getting started](getting-started.md) |
+| `gpui` | `.../gpui` | [Applications and windows](windows.md), [Events](events.md) |
+| `app` | `.../app` | [State and reactivity](reactivity.md) |
+| `elements` | `.../elements` | [Elements](elements.md) |
+| `style` | `.../style` | [Styling](styling.md) |
+| `layout` | `.../layout` | [Layout](layout.md) |
+| `geometry` | `.../geometry` | [Layout](layout.md#units) |
+| `color` | `.../color` | [Styling](styling.md#colors) |
+| `font`, `text` | `.../font`, `.../text` | [Text and fonts](text.md) |
+| `render` | `.../render` | [Rendering](rendering.md) |
+| `platform` | `.../platform` | [Platforms](platform.md) |
+| `platform/auto` | `.../platform/auto` | [Platforms](platform.md#choosing-a-backend) |
+| `platform/headless` | `.../platform/headless` | [Testing](testing.md) |
+| `action`, `keymap` | `.../action`, `.../keymap` | [Actions and keymaps](keymaps.md) |
+| `motion`, `spring` | `.../motion`, `.../spring` | [Animation](animation.md) |
+| `gestures` | `.../gestures` | [Events](events.md#touch-and-gestures) |
+
+Widgets such as buttons, inputs, trees and dialogs are not part of this module.
+They live in the companion `go-gpui-kit` module, which is documented separately.
+go-gpui provides the primitives those widgets are assembled from.
+
+## Conventions used in this documentation
+
+- **Logical pixels.** Layout, hit testing and pointer coordinates are in logical
+  pixels. The window scale factor converts to physical pixels at present time.
+  Use `geometry.Px(n)` or `gpui.Px(n)` for pixel lengths.
+- **rem units.** The numeric builder suffixes (`P_4`, `Gap_2`, `Rounded_Lg`) use
+  rem units: `4` means 4 × 0.25 rem, and one rem is 16 logical pixels by
+  default. `P_4` is therefore 16 px. Override the base with
+  `Window.SetRemSize` or `Window.WithRemSize`.
+- **Builder style.** Element setters return the element, so calls chain. Every
+  `NewX` call returns a new element; trees are assembled per frame.
+- **Aliases.** `gpui "github.com/FlameInTheDark/go-gpui"` and
+  `core "github.com/FlameInTheDark/go-gpui/gpui"` are the conventional import
+  names when both packages appear in one file.
+
+## Documentation conventions
+
+Code blocks are complete programs when they start with `package main`. Smaller
+blocks are fragments in the context described above the block. The
+[examples](examples.md) directory page lists runnable programs for every major
+feature.

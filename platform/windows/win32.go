@@ -59,6 +59,7 @@ var (
 	procPostMessageW           = user32.NewProc("PostMessageW")
 	procShowWindow             = user32.NewProc("ShowWindow")
 	procInvalidateRect         = user32.NewProc("InvalidateRect")
+	procUpdateWindow           = user32.NewProc("UpdateWindow")
 	procBeginPaint             = user32.NewProc("BeginPaint")
 	procSetTimer               = user32.NewProc("SetTimer")
 	procKillTimer              = user32.NewProc("KillTimer")
@@ -358,7 +359,7 @@ const (
 	SRCCOPY_COPY       = 0x00CC0020
 	DIB_RGB_COLORS_BUF = 0
 
-	// double-click window in milliseconds (matches gpui's click cadence)
+	// double-click window in milliseconds (the click cadence)
 	doubleClickMs = 500
 )
 
@@ -853,12 +854,12 @@ func (p *Platform) refreshAppearance() {
 }
 
 // ---------------------------------------------------------------------------
-// Cursor shapes (upstream Platform::set_cursor_style)
+// Cursor shapes (Platform.set_cursor_style)
 // ---------------------------------------------------------------------------
 
 // cursorResourceIDs maps cursor styles to stock IDC_* resource ids. There is
 // no stock open/closed-hand cursor on Windows, so Grab/Grabbing fall back to
-// IDC_APPSTARTING (upstream gpui does the same on its Windows backend).
+// IDC_APPSTARTING (gpui does the same on its Windows backend).
 var cursorResourceIDs = map[platform.MouseCursorStyle]uintptr{
 	platform.CursorDefault:         IDC_ARROW,
 	platform.CursorPointingHand:    IDC_HAND,
@@ -909,7 +910,7 @@ func (p *Platform) applyCursor() {
 	}
 }
 
-// OpenURL opens a URL with the system handler (upstream open_url:
+// OpenURL opens a URL with the system handler (open_url:
 // ShellExecuteW "open").
 func (p *Platform) OpenURL(url string) error {
 	verb, _ := syscall.UTF16PtrFromString("open")
@@ -930,7 +931,7 @@ func (p *Platform) OpenURL(url string) error {
 }
 
 // SendNotification shows a system notification as a tray balloon
-// (upstream notify: Windows notifications go through Shell_NotifyIconW;
+// (notify: Windows notifications go through Shell_NotifyIconW;
 // a temporary tray icon carries the balloon and is removed again).
 func (p *Platform) SendNotification(notification platform.Notification) error {
 	if !notificationBalloonAvailable() {
@@ -939,9 +940,9 @@ func (p *Platform) SendNotification(notification platform.Notification) error {
 	return showNotificationBalloon(p.dispatchHwnd, notification.Title, notification.Body)
 }
 
-// CaptureDisplay captures a display with GDI (upstream capture_display:
+// CaptureDisplay captures a display with GDI (capture_display:
 // BitBlt of the screen DC into a DIB). displayID 0 captures the primary
-// display; other ids capture the corresponding monitor of Displays().
+// display; other ids capture the corresponding monitor of Displays.
 func (p *Platform) CaptureDisplay(displayID uint32) (image.Image, bool) {
 	displays := p.Displays()
 	var bounds geometry.Bounds[geometry.Pixels]
@@ -1011,7 +1012,7 @@ func (p *Platform) CaptureDisplay(displayID uint32) (image.Image, bool) {
 }
 
 // ReadClipboard returns CF_UNICODETEXT text and/or a CF_DIB/CF_DIBV5 image
-// from the clipboard (upstream ClipboardItem carries both entries).
+// from the clipboard (ClipboardItem carries both entries).
 func (p *Platform) ReadClipboard() (platform.ClipboardItem, bool) {
 	if ret, _, _ := procOpenClipboard.Call(0); ret == 0 {
 		return platform.ClipboardItem{}, false
@@ -1057,7 +1058,7 @@ func readClipboardText(h uintptr) (string, bool) {
 
 // clipboardDIB fetches the clipboard bitmap: CF_DIBV5 is preferred, CF_DIB
 // as the compatibility fallback. Formats are probed with
-// IsClipboardFormatAvailable first (upstream reads the DIB formats the same
+// IsClipboardFormatAvailable first (reads the DIB formats the same
 // way), then the payload is decoded by parseDIB (see dib.go).
 func clipboardDIB() (image.Image, bool) {
 	for _, cf := range []uintptr{CF_DIBV5, CF_DIB} {
@@ -1150,7 +1151,11 @@ func (p *Platform) DispatchOnMainThread(f func()) {
 // Now returns the wall clock.
 func (p *Platform) Now() time.Time { return time.Now() }
 
-// TextSystem builds the system text system (scans C:\Windows\Fonts).
+// RunsEventLoop reports that the win32 message pump delivers dispatched
+// callbacks asynchronously (platform.EventLoopBackend).
+func (p *Platform) RunsEventLoop() bool { return true }
+
+// TextSystem builds the system text system (scans C: \Windows\Fonts).
 func (p *Platform) TextSystem() platform.TextSystem {
 	if p.textSys == nil {
 		p.textSys = text.NewSystemWithSystemFonts()
@@ -1342,17 +1347,17 @@ var procGetCurrentThreadIdSafe = kernel32.NewProc("GetCurrentThreadId")
 // must equal the window rect: client.Top == window.Top, no exceptions. The
 // historical bugs were exactly mismatches of this kind:
 //
-//   - (A) during the SC_MOVE drag-restore of a maximized window a
-//     WM_NCCALCSIZE can arrive while IsZoomed still reports TRUE and the
-//     proposed rect is already the restored on-screen rect; classifying
-//     "maximized" from IsZoomed alone then overwrote the client with the
-//     work area — a rect unrelated to the window — and the mismatch band
-//     stayed visible after the drag (nothing re-sends WM_NCCALCSIZE once
-//     the modal loop ends) until a zoom toggle forced a fresh frame;
-//   - (B) the Aero-snap bleed clamp also fired for a merely dragged
-//     window whose top hung a few pixels above the work area, pushing
-//     client.Top below window.Top — the strip in between became
-//     non-client area and DWM painted the native caption there.
+// - (A) during the SC_MOVE drag-restore of a maximized window a
+// WM_NCCALCSIZE can arrive while IsZoomed still reports TRUE and the
+// proposed rect is already the restored on-screen rect; classifying
+// "maximized" from IsZoomed alone then overwrote the client with the
+// work area — a rect unrelated to the window — and the mismatch band
+// stayed visible after the drag (nothing re-sends WM_NCCALCSIZE once
+// the modal loop ends) until a zoom toggle forced a fresh frame;
+// - (B) the Aero-snap bleed clamp also fired for a merely dragged
+// window whose top hung a few pixels above the work area, pushing
+// client.Top below window.Top — the strip in between became
+// non-client area and DWM painted the native caption there.
 
 // frameTolerancePx bounds the "already the work area" classification:
 // maximized placements recomputed across DPI changes can differ from the
@@ -1459,13 +1464,13 @@ func clampSnapBleed(rc *RECT, work RECT, frameX, frameY int32) {
 // (client-side-decorations) window from the proposed window rect in rc.
 // It is the WM_NCCALCSIZE (wParam TRUE) body for custom decorations:
 //
-//   - a genuinely maximized placement fits the monitor's work area exactly
-//     (Windows maximizes past it by the resize frame; without the fit the
-//     content would extend under the taskbar);
-//   - every other placement — including the drag-restore moment when
-//     IsZoomed still reports TRUE while rc is already the restored
-//     on-screen rect — keeps client == proposed window rect, with a real
-//     Aero-snap bleed pulled back where one exists.
+// - a genuinely maximized placement fits the monitor's work area exactly
+// (Windows maximizes past it by the resize frame; without the fit the
+// content would extend under the taskbar);
+// - every other placement — including the drag-restore moment when
+// IsZoomed still reports TRUE while rc is already the restored
+// on-screen rect — keeps client == proposed window rect, with a real
+// Aero-snap bleed pulled back where one exists.
 //
 // zoomed (one cheap IsZoomed call by the caller) never overrides the rect
 // on its own: classifying maximized purely from the zoom flag is what once
@@ -1593,7 +1598,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 			w.callbacks.OnClose()
 		}
-		// The last window closing ends the process (upstream quits when all
+		// The last window closing ends the process (quits when all
 		// windows are released), whether or not the app called Quit.
 		if activePlatform != nil && len(activePlatform.allWindows()) == 0 {
 			procPostQuitMessage.Call(0)
@@ -1616,6 +1621,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 				w.gpuRetryPending = false
 				w.gpuTried = false
 				procInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				procUpdateWindow.Call(uintptr(hwnd))
 			}
 			return 0
 		}
@@ -1627,6 +1633,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 			w.softwareTimerArmed = false
 			procKillTimer.Call(uintptr(hwnd), softwareRepaintTimer)
 			procInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			procUpdateWindow.Call(uintptr(hwnd))
 			return 0
 		}
 	case WM_SIZE:
@@ -1672,7 +1679,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 			w.active = true
 			w.callbacks.OnActiveStatus(true)
 		}
-		// Text input focus enables the IME context (upstream:
+		// Text input focus enables the IME context (
 		// ImmAssociateContext on window focus when an input handler
 		// is set).
 		if w != nil {
@@ -1783,7 +1790,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 	case WM_MOUSEWHEEL, WM_MOUSEHWHEEL:
 		if w != nil {
 			delta := int16(wParam >> 16)
-			// Raw sign, upstream gpui_windows does the same: wheel up (away
+			// Raw sign, matching the platform convention: wheel up (away
 			// from the user) is positive. Scroll consumers decide the
 			// direction (a scroll container's offset decreases scrolling
 			// down; the editor negates into its top-line scroll position).
@@ -1809,7 +1816,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case WM_DROPFILES:
-		// External drag-and-drop of files onto the window (upstream
+		// External drag-and-drop of files onto the window (
 		// FileDropEvent). The drop position arrives in client pixels.
 		if w != nil {
 			var pt POINT
@@ -1853,7 +1860,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 	case WM_IME_SETCONTEXT:
 		if w != nil {
 			// The default composition window stays visible (the
-			// port does not draw preedit itself); just keep the
+			// implementation does not draw preedit itself); just keep the
 			// candidate window anchored to the caret.
 			w.positionIME()
 		}
@@ -1892,7 +1899,7 @@ func keyStateDown(vk int) bool {
 }
 
 // ---------------------------------------------------------------------------
-// IME via IMM32 (upstream PlatformInputHandler composition: marked text,
+// IME via IMM32 (PlatformInputHandler composition: marked text,
 // marked/selected/replaced ranges, candidate window positioning)
 // ---------------------------------------------------------------------------
 
@@ -1940,7 +1947,7 @@ func (w *Window) associateDefaultIMC() uintptr {
 }
 
 // setIMEEnabled enables/disables IME processing for the window by
-// associating/dissociating its IME context (upstream: associate on text
+// associating/dissociating its IME context (associate on text
 // input focus, dissociate when the editor loses focus). Disabled when
 // defaultIMC == 0 (no imm32 / capture failed): composition never starts.
 func (w *Window) setIMEEnabled(enabled bool) {
@@ -2010,7 +2017,7 @@ func (w *Window) imeEndComposition() {
 
 // imeComposition delivers WM_IME_COMPOSITION updates: GCS_RESULTSTR commits
 // the converted text (CompositionEnded), GCS_COMPSTR updates the preedit
-// (CompositionUpdated with marked/selected ranges like upstream ImeComposition).
+// (CompositionUpdated with marked/selected ranges like ImeComposition).
 func (w *Window) imeComposition(lParam uintptr) {
 	if !imeAvailable() {
 		return

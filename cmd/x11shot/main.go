@@ -2,7 +2,7 @@
 // PNG file. It is a debugging aid for verifying interactive windows under
 // Xvfb:
 //
-//	DISPLAY=:99 x11shot -out shot.png -x 0 -y 0 -w 1200 -h 900
+//	DISPLAY=: 99 x11shot -out shot.png -x 0 -y 0 -w 1200 -h 900
 package main
 
 import (

@@ -24,8 +24,8 @@ type StrikethroughStyle struct {
 	Color *gc.Hsla
 }
 
-// TextStyle is the concrete text style (the "resolved" form). It mirrors
-// upstream TextStyle, which is refineable; [TextStyleRefinement] is the
+// TextStyle is the concrete text style (the "resolved" form). It is
+// refineable; [TextStyleRefinement] is the
 // partial-update view used while cascading. Text style is inherited: a
 // descendant starts from its parent's resolved TextStyle and applies its own
 // refinement on top.
@@ -47,6 +47,9 @@ type TextStyle struct {
 	LineHeight geometry.DefiniteLength
 	// FontWeight is the font weight.
 	FontWeight font.FontWeight
+	// FontWidth is the font width as a percentage of normal width (CSS
+	// font-stretch); the zero value means normal (100%).
+	FontWidth font.FontWidth
 	// FontStyle is normal, italic or oblique.
 	FontStyle font.FontStyle
 	// BackgroundColor is painted behind the glyphs, nil for none.
@@ -63,9 +66,15 @@ type TextStyle struct {
 	TextAlign TextAlign
 	// LineClamp limits the number of visible lines, nil for no limit.
 	LineClamp *int
+	// LetterSpacing is extra advance between characters in logical pixels
+	// (positive widens, negative tightens); nil for none.
+	LetterSpacing *geometry.Pixels
+	// TextTransform applies a case transformation at layout time; nil for
+	// none.
+	TextTransform *TextTransform
 }
 
-// DefaultTextStyle returns the upstream defaults: opaque black text in the
+// DefaultTextStyle returns the defaults: opaque black text in the
 // system UI font (".SystemUIFont"), 1rem size, normal weight and style, a
 // line height of [geometry.Phi] (about 1.618 times the font size), normal
 // white-space and left alignment.
@@ -77,6 +86,7 @@ func DefaultTextStyle() TextStyle {
 		FontSize:     geometry.RemsLength(geometry.Rems(1)),
 		LineHeight:   geometry.Phi(),
 		FontWeight:   font.WeightNormal,
+		FontWidth:    font.WidthNormal,
 		FontStyle:    font.StyleNormal,
 		WhiteSpace:   WhiteSpaceNormal,
 		TextAlign:    TextAlignLeft,
@@ -89,6 +99,7 @@ func (ts TextStyle) ToFont() font.Font {
 	return font.Font{
 		Family:    ts.FontFamily,
 		Weight:    ts.FontWeight,
+		Width:     ts.FontWidth,
 		Style:     ts.FontStyle,
 		Features:  ts.FontFeatures,
 		Fallbacks: ts.FontFallbacks,
@@ -129,6 +140,9 @@ func (ts *TextStyle) Refine(ref *TextStyleRefinement) {
 	if ref.FontWeight != nil {
 		ts.FontWeight = *ref.FontWeight
 	}
+	if ref.FontWidth != nil {
+		ts.FontWidth = *ref.FontWidth
+	}
 	if ref.FontStyle != nil {
 		ts.FontStyle = *ref.FontStyle
 	}
@@ -167,6 +181,20 @@ func (ts *TextStyle) Refine(ref *TextStyleRefinement) {
 		lc := *ref.LineClamp
 		ts.LineClamp = &lc
 	}
+	if ref.LetterSpacing != nil {
+		ls := *ref.LetterSpacing
+		ts.LetterSpacing = &ls
+	}
+	if ref.LetterSpacing == nil && ref.ClearLetterSpacing {
+		ts.LetterSpacing = nil
+	}
+	if ref.TextTransform != nil {
+		tt := *ref.TextTransform
+		ts.TextTransform = &tt
+	}
+	if ref.TextTransform == nil && ref.ClearTextTransform {
+		ts.TextTransform = nil
+	}
 }
 
 // TextStyleRefinement is the partial (all-optional) form of [TextStyle] used
@@ -181,6 +209,7 @@ type TextStyleRefinement struct {
 	FontSize        *geometry.AbsoluteLength
 	LineHeight      *geometry.DefiniteLength
 	FontWeight      *font.FontWeight
+	FontWidth       *font.FontWidth
 	FontStyle       *font.FontStyle
 	BackgroundColor *gc.Hsla
 	Underline       *UnderlineStyle
@@ -197,6 +226,14 @@ type TextStyleRefinement struct {
 	ClearTextOverflow bool
 	TextAlign         *TextAlign
 	LineClamp         *int
+	LetterSpacing     *geometry.Pixels
+	// ClearLetterSpacing removes inherited letter spacing when
+	// LetterSpacing is nil.
+	ClearLetterSpacing bool
+	TextTransform      *TextTransform
+	// ClearTextTransform removes an inherited text transform when
+	// TextTransform is nil.
+	ClearTextTransform bool
 }
 
 // IsEmpty reports whether nothing is set, including the Clear* flags. A nil
@@ -206,10 +243,13 @@ func (r *TextStyleRefinement) IsEmpty() bool { return r == nil || r.isEmpty() }
 func (r *TextStyleRefinement) isEmpty() bool {
 	return r.Color == nil && r.FontFamily == nil && r.FontFeatures == nil &&
 		r.FontFallbacks == nil && r.FontSize == nil && r.LineHeight == nil &&
-		r.FontWeight == nil && r.FontStyle == nil && r.BackgroundColor == nil &&
+		r.FontWeight == nil && r.FontWidth == nil && r.FontStyle == nil &&
+		r.BackgroundColor == nil &&
 		r.Underline == nil && !r.ClearUnderline && r.Strikethrough == nil &&
 		!r.ClearStrikethrough && r.WhiteSpace == nil && r.TextOverflow == nil &&
-		!r.ClearTextOverflow && r.TextAlign == nil && r.LineClamp == nil
+		!r.ClearTextOverflow && r.TextAlign == nil && r.LineClamp == nil &&
+		r.LetterSpacing == nil && !r.ClearLetterSpacing &&
+		r.TextTransform == nil && !r.ClearTextTransform
 }
 
 // Merge returns a refinement equivalent to applying r and then other (other
@@ -243,6 +283,9 @@ func (r *TextStyleRefinement) Merge(other *TextStyleRefinement) *TextStyleRefine
 	}
 	if other.FontWeight != nil {
 		out.FontWeight = other.FontWeight
+	}
+	if other.FontWidth != nil {
+		out.FontWidth = other.FontWidth
 	}
 	if other.FontStyle != nil {
 		out.FontStyle = other.FontStyle
@@ -280,17 +323,33 @@ func (r *TextStyleRefinement) Merge(other *TextStyleRefinement) *TextStyleRefine
 	if other.LineClamp != nil {
 		out.LineClamp = other.LineClamp
 	}
+	if other.LetterSpacing != nil {
+		out.LetterSpacing = other.LetterSpacing
+	}
+	if other.ClearLetterSpacing {
+		out.ClearLetterSpacing = true
+		out.LetterSpacing = nil
+	}
+	if other.TextTransform != nil {
+		out.TextTransform = other.TextTransform
+	}
+	if other.ClearTextTransform {
+		out.ClearTextTransform = true
+		out.TextTransform = nil
+	}
 	return &out
 }
 
 // HighlightStyle is a partial style overlay for text ranges (editor
-// highlights). Mirrors upstream HighlightStyle semantics; apply it with
+// highlights). Mirrors HighlightStyle semantics; apply it with
 // [TextStyle.Highlight].
 type HighlightStyle struct {
 	// Color is blended over the text color (alpha-over), not replaced.
 	Color *gc.Hsla
 	// FontWeight replaces the weight.
 	FontWeight *font.FontWeight
+	// FontWidth replaces the width percentage.
+	FontWidth *font.FontWidth
 	// FontStyle replaces the style.
 	FontStyle *font.FontStyle
 	// BackgroundColor replaces the text background.
@@ -304,8 +363,8 @@ type HighlightStyle struct {
 	FadeOut *float32
 }
 
-// Highlight returns a copy of ts with h applied (upstream
-// TextStyle::highlight): the highlight color blends over the text color,
+// Highlight returns a copy of ts with h applied (
+// TextStyle.highlight): the highlight color blends over the text color,
 // FadeOut reduces the alpha, and the other set fields replace the current
 // values. ts itself is not modified.
 func (ts TextStyle) Highlight(h HighlightStyle) TextStyle {
@@ -315,6 +374,9 @@ func (ts TextStyle) Highlight(h HighlightStyle) TextStyle {
 	}
 	if h.FontWeight != nil {
 		out.FontWeight = *h.FontWeight
+	}
+	if h.FontWidth != nil {
+		out.FontWidth = *h.FontWidth
 	}
 	if h.FontStyle != nil {
 		out.FontStyle = *h.FontStyle

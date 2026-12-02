@@ -1,6 +1,6 @@
 package windows
 
-// Shell notification support (upstream platform.rs `notify`): Windows
+// Shell notification support (`notify`): Windows
 // shows system notifications as tray balloons through Shell_NotifyIconW.
 //
 // Like shell_slots.go this file has NO build constraint on the data (the

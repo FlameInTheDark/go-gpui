@@ -150,14 +150,14 @@ func TestDashSegmentsSplitsByPattern(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("runs = %d, want 2 (got %+v)", len(runs), runs)
 	}
-	// First run: move(0,0) + line(4,0).
+	// First run: move(0, 0) + line(4, 0).
 	if mv, ok := runs[0][0].(segMove); !ok || mv.x != 0 {
 		t.Fatalf("first run starts at 0, got %+v", runs[0][0])
 	}
 	if ln, ok := runs[0][1].(segLine); !ok || ln.x != 4 {
 		t.Fatalf("first run ends at x=4, got %+v", runs[0][1])
 	}
-	// Second run: move(6,0) + line(10,0).
+	// Second run: move(6, 0) + line(10, 0).
 	if mv, ok := runs[1][0].(segMove); !ok || mv.x != 6 {
 		t.Fatalf("second run starts at 6, got %+v", runs[1][0])
 	}

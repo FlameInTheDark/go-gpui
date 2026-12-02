@@ -33,7 +33,7 @@ type preparedBlur struct {
 	scale    [4]float32
 }
 
-// prepareBlurredRoundedRect ports the wgsl prepare_blurred_rounded_rect.
+// prepareBlurredRoundedRect implements the shader prepare_blurred_rounded_rect.
 func prepareBlurredRoundedRect(size geometry.Size[geometry.ScaledPixels], radii geometry.Corners[geometry.ScaledPixels], sigma float32) preparedBlur {
 	s := float32(math.Max(float64(sigma)*math.Sqrt(2.0), 1e-6))
 	sInv := 1.0 / s
@@ -80,7 +80,7 @@ func pickCorner(cx, cy float32, v [4]float32) float32 {
 	return v[2]
 }
 
-// blurredRoundedRect ports the wgsl blurred_rounded_rect.
+// blurredRoundedRect implements the shader blurred_rounded_rect.
 func blurredRoundedRect(centerToPointX, centerToPointY float32, p preparedBlur) float32 {
 	r1 := pickCorner(centerToPointX, centerToPointY, p.r1)
 	exponent := pickCorner(centerToPointX, centerToPointY, p.exponent)

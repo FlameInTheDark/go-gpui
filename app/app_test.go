@@ -97,7 +97,7 @@ func TestEntityReleaseAndGeneration(t *testing.T) {
 	}()
 }
 
-// --- effect ordering (the heart of the port) --------------------------------
+// --- effect ordering (the heart of this implementation) --------------------------------
 
 func TestEffectOrderFIFO(t *testing.T) {
 	a := NewTestApp()
@@ -130,7 +130,7 @@ func TestEffectOrderFIFO(t *testing.T) {
 			return nil
 		})
 		// Activate pending subscriptions by flushing through a nested update.
-		// (Upstream activates them via a Defer effect in the same queue.)
+		// (The implementation activates them via a Defer effect in the same queue.)
 	})
 	// Now the classic ordering test.
 	a2.Update(func(cx *App) {

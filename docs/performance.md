@@ -1,60 +1,225 @@
-# Performance and profiling
+# Performance
 
-Measure frame building, software rendering, and native presentation separately. A headless benchmark cannot tell you the actual FPS of a window: it does not include GPU work, a display server, or vsync.
+Frame cost is the sum of layout, text shaping, element construction and
+painting, plus whatever the backend spends presenting. Most slow interfaces are
+slow in one of those stages; measure before optimizing.
 
-## Reproduce the measurements
+This page covers where time goes, the tools for measuring it and the changes
+that usually help.
 
-The end-to-end editor benchmarks now live in [Flint](https://github.com/FlameInTheDark/flint). From the Flint repository root:
+## Measure the right thing
+
+Three measurements answer different questions:
+
+| Measurement | Tells you |
+| --- | --- |
+| Headless frame draw | Layout, shaping, scene building and software rasterization. |
+| Native window draw | The same plus GPU upload and presentation. |
+| Input-to-pixel latency | Responsiveness, including the platform event loop. |
+
+A headless benchmark is deterministic and good for comparing code changes. It
+does not include GPU work, vsync or the compositor, so it cannot predict a real
+window's frames per second.
+
+The built-in benchmarks:
 
 ```sh
-go test ./internal/workspace -run '^$' -bench '^BenchmarkSoftwarePaint$' -benchmem -count=3 -benchtime=500ms
-go test ./internal/workspace -run '^$' -bench '^BenchmarkSoftwarePaint$' -benchtime=3s -cpuprofile=software.cpu -memprofile=software.mem -o=software.test
-go tool pprof -top software.cpu
-go tool pprof -top -sample_index=alloc_space software.mem
-go tool pprof -top -sample_index=alloc_objects software.mem
+go test ./render -run '^$' -bench 'BenchmarkSoftware' -benchmem
+go test ./text -run '^$' -bench 'BenchmarkLayoutLineEditor|BenchmarkWorkspaceFrame' -benchmem
 ```
 
-`BenchmarkSoftwarePaint` builds and rasterizes an editor frame, including a headless RGBA snapshot. Headless snapshots remain valid across draws; native backends can instead reuse pixels that app code never sees.
+Use `-count=3` or more, and record `B/op` and `allocs/op` alongside time. A
+change that trades time for allocations can look better in one run and worse in
+a real application.
 
-To isolate untransformed monochrome glyphs and solid rounded quads, run from the **go-gpui** repository root:
+For a profile of your own UI:
 
 ```sh
-go test ./render -run '^$' -bench '^BenchmarkSoftware(Glyphs|RoundedQuads)$' -benchmem -count=3 -benchtime=350ms
+go test ./... -run '^$' -bench 'BenchmarkYourFrame' \
+	-benchtime=3s -cpuprofile=cpu.out -memprofile=mem.out
+go tool pprof -top cpu.out
+go tool pprof -top -sample_index=alloc_space mem.out
+go tool pprof -top -sample_index=alloc_objects mem.out
 ```
 
-To isolate frame building and input handling from rasterization, run from the **Flint** repository root:
+## The debug overlay
 
-```sh
-go run ./bench -big 10000 -frames 1500 -cpuprofile frame-build.cpu
-go tool pprof -top frame-build.cpu
+```go
+w.SetDebugOverlay(true)
 ```
 
-`-cpuprofile` and `-png` are optional and write to paths you supply. For comparison runs use the same Go version, fonts, machine, and benchmark settings. Record allocation volume (`B/op`) and allocation count (`allocs/op`) alongside frame time.
+or launch an example with `--debug` / `GPUI_DEBUG=1`. The overlay paints frame
+time, rolling FPS, element count and primitive counts above the UI. It is the
+fastest way to answer:
 
-## Software renderer results
+- Is the window drawing at all when idle?
+- Did the last change increase quads or sprites?
+- Is the frame time spiky or steady?
 
-Median of three headless editor benchmark runs on Windows/amd64, Intel Core Ultra 9 275HX, Go 1.27.1:
+`w.DebugSummaryLines()` exposes the same numbers for tests and logs.
+`w.DrawCount()` counts frames; a continuously increasing count on an idle
+window means something is scheduling frames it does not need.
 
-| Per frame | Original | After framebuffer and path reuse | After glyph, quad and layout changes |
-| --- | ---: | ---: | ---: |
-| Time | 17.45 ms | 12.12 ms | 8.55 ms |
-| Bytes allocated | 17.34 MB | 5.66 MB | 5.35 MB |
-| Allocations | 167,691 | 7,152 | 7,026 |
+## Where frames go
 
-The first profile showed most allocated bytes coming from frame buffers and most allocations by count from per-sample path crossings. The software backends now reuse the float framebuffer while the size is unchanged. X11 and Wayland also reuse their RGBA output, and X11 keeps the packed upload buffer for expose redraws. Software path filling solves curve crossings once per subrow rather than once per sample, preserving both fill rules and the original antialiasing sample positions. Windows GDI already reused its full-frame buffers; it shares the path improvement. The table measures the headless workload, not native presentation speed.
+### Element construction
 
-The next pass measured the two software drawing operations separately. For narrow, untransformed glyphs, the renderer computes horizontal atlas coordinates once per glyph and picks the two bilinear texture rows once per output row. A solid rounded quad skips shader math in the interior strip where a corner cannot affect the pixel; edges still use the general shader.
+Building the tree allocates slices and small structs every frame. This is by
+design: a fresh tree avoids stale state. Keep per-frame construction cheap:
 
-| Isolated benchmark | Before | After |
-| --- | ---: | ---: |
-| 1,200 synthetic monochrome glyphs | 3.57 ms | 1.75 ms |
-| 24 opaque borderless rounded quads | 5.17 ms | 1.18 ms |
+- Do not allocate large maps or slices in render. Keep them on the view.
+- Do not parse or reshape text in render; let the text element cache.
+- Do not create a new `motion.Animated` every frame.
+- Prefer `elements.NewDiv()` and builder methods over a custom element unless
+  you need a new primitive.
 
-Windows now reuse layout node and map storage across frames, clearing cached sizes and releasing old element references before rebuilding. The editor caches token geometry in a per-buffer ring sized to the visible minimap plus nearby rows. It invalidates on edits, language or palette changes, and changes in horizontal scale. The large-buffer steady-state frame-build run measured about 1.02 ms/frame, versus 1.18 ms before these changes. Those two frame-build figures are single-run observations, not standalone minimap or layout benchmarks.
+A list of 10,000 rows must not build 10,000 elements. Use a virtualized list.
 
-## Where to look next
+### Layout
 
-1. **Software drawing:** general quad shading and RGBA export remain substantial in the headless profile. Distinguish border, gradient, and translucent cases before adding more fast paths; headless snapshot export and native blits are different workloads.
-2. **Frame building:** benchmark idle frames, scroll, edits, and resize separately. In particular, measure whether invalidating only changed minimap rows helps rapid editing, and whether large views retain too much layout storage after shrinking.
-3. **Scene ownership:** frame construction allocates a new scene and grows primitive lists every redraw. A reusable staging buffer or scene pool may reduce allocation pressure on both renderers, but scenes can be retained by callers and by delayed presentation. Define their ownership before reusing backing arrays.
-4. **Native latency:** measure Direct3D instance building and upload, X11 frame copies, and Wayland buffer commits separately. Compare input-to-present latency and missed frames, not just average headless frame time.
+The layout pass walks the tree and resolves constraints. It is memoized per
+pass, so an unchanged subtree is cheaper than a changed one, but every frame
+still walks the structure.
+
+- Avoid deep nesting for large lists; a flat row is cheaper than five nested
+  containers.
+- Prefer fixed sizes for rows in a virtualized list so scroll math is O(1).
+- Size text containers explicitly. Unbounded text forces intrinsic measurement
+  across a long string.
+- Changing width reflows wrapped text; changing only color does not.
+
+### Text shaping
+
+Shaping is cached per line, font and size. The cache reports its behaviour:
+
+```go
+hits, misses, size := w.TextSystem().LayoutCacheStats()
+```
+
+A high miss rate during scrolling usually means the text is being rebuilt with
+different font descriptors each frame, or that every row creates a unique
+string. Keep font values stable and avoid concatenating labels in ways that
+change identity unnecessarily.
+
+Shaping is the dominant cost in text-heavy interfaces. Shape only visible
+lines; a virtualized list is the intended pattern for long documents.
+
+### Scene building
+
+Paint appends primitives. This is usually cheap compared with layout and text,
+but a few patterns are expensive:
+
+- Building a `PathBuilder` every frame for a static shape.
+- Painting a large blurred backdrop every frame.
+- Thousands of tiny quads instead of one larger quad.
+- Layers (`PaintLayer`) around large subtrees, which forces sorting and
+  hoisting.
+
+Cache static paths and decoded images. Reuse the same `image.Image` value so the
+atlas sees a cache hit instead of a new upload.
+
+### Presentation
+
+On Windows the backend presents through Direct3D 11 and falls back to software
+when the GPU path is unavailable. `GPUI_RENDERER=gdi` forces software, which is
+useful for diagnosing a driver problem but not for performance. `GPUI_VSYNC=0`
+presents without waiting for vblank; use it only for measurement.
+
+On Linux the software renderer and the display server dominate. A compositor
+that copies every frame costs more than the scene itself.
+
+## Lists and large content
+
+Scrolling a long list is the most common performance problem.
+
+```go
+list := elements.NewUniformList(rowCount, func(index int, w *core.Window) core.Element {
+	return renderRow(index, w)
+}).TrackScroll(scroll)
+```
+
+`UniformList` assumes every row has the same height, which makes offset math
+constant time. `List` supports variable heights and measures rows as they
+appear. Both build only the visible rows plus a small overscan.
+
+Rules:
+
+- Never build every row and hide the rest with `Hidden`; that still pays layout.
+- Keep row heights stable. A row that changes height forces remeasurement of
+  the rows below it.
+- Avoid nested scroll containers. One scrolling axis per region is easier for
+  the user and the layout engine.
+- Use `ScrollHandle` to jump to a position instead of rendering everything and
+  scrolling.
+
+## Allocation hot spots
+
+Allocations cost time in the collector and in cache pressure. Common sources:
+
+| Source | Fix |
+| --- | --- |
+| A new slice/map per render | Store it on the view. |
+| String formatting every frame | Cache the formatted value, or format only when state changes. |
+| New `PathBuilder` per frame | Build once and cache the `*render.Path`. |
+| Decoding an image per frame | Decode once; reuse the `image.Image`. |
+| New fonts per frame | Build `font.Font` values once (they are cache keys). |
+| Event closures capturing large values | Capture the minimum needed. |
+
+A closure per element is normal and cheap; capturing a large struct by value is
+not. Capture the updater and IDs, not the whole view.
+
+## Invalidating less
+
+A window draws when it is dirty. Two things make it dirty:
+
+- An entity read by the window notified.
+- Code called `w.Refresh()`.
+
+Draw only when something visible changed. A timer that calls `Refresh` every
+16 ms keeps the window at full speed even when nothing moves. Schedule a frame
+only while an animation is active, and stop when it settles.
+
+`w.IsDirty()` reports the pending state. The debug overlay's frame count is the
+quick check for accidental continuous redraws.
+
+## Virtualize expensive subtrees
+
+For a large document, shape and lay out only the visible region. The pattern:
+
+1. A scroll container with a known content height.
+2. A spacer or offset that positions the visible slice.
+3. Rows built only for the visible range.
+
+`List` and `UniformList` implement this. A custom view can use the same idea
+with `OverflowYScroll`, `ScrollHandle` and a computed offset.
+
+## Profile a real interaction
+
+Benchmarks measure a synthetic loop. Real performance questions are specific:
+
+- **Typing.** Profile a frame while a key is held; shaping and layout of the
+  edited line dominate.
+- **Scrolling.** Profile a wheel event; element construction and text shaping
+  dominate.
+- **Resizing.** Profile a resize; layout and wrapping dominate.
+- **Startup.** Profile the first frame separately; font registration and asset
+  loading are one-time costs that should not repeat.
+
+Use the platform's own tools for presentation: GPUView or PresentMon on
+Windows, and the compositor's frame timings on Linux. Compare input-to-present
+latency, not only average frame time.
+
+## A checklist
+
+1. Enable the debug overlay and confirm the window idles.
+2. Measure a headless frame to separate layout/paint from presentation.
+3. Profile the slow interaction with `pprof`.
+4. Fix the largest single cost, then re-measure with the same settings.
+5. Check allocations as well as time.
+6. Verify on a real window at the target scale factor.
+
+## Next steps
+
+- [Architecture](architecture.md): the phases a frame goes through.
+- [Rendering](rendering.md): primitives, caching and paint helpers.
+- [Testing](testing.md): writing a frame benchmark.

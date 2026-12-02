@@ -6,8 +6,8 @@ import (
 )
 
 // Bidirectional text support: a compact implementation of UAX #9
-// (https://www.unicode.org/reports/tr9/), the pure-Go replacement for the
-// BiDi reordering cosmic-text performs inside upstream's shaper.
+// (https://www.unicode.org/reports/tr9/), the pure-Go implementation of the
+// BiDi reordering the text shaper performs.
 //
 // Coverage: the paragraph/embedding level is fixed by the base direction
 // (rules X1-X8 collapse to the paragraph level; explicit formatting
@@ -16,12 +16,12 @@ import (
 // omitted from the output), then rules W1-W7, N1-N2, I1-I2 and L1-L2 run
 // exactly as specified. Two documented simplifications:
 //
-//   - Rule N0 (bracket pairs) is not implemented; paired brackets stay ON
-//     and resolve through N1-N2 like other neutrals.
-//   - Directional isolates (LRI/RLI/FSI/PDI) do not start isolating run
-//     sequences; the whole line is one sequence (BD13 is collapsed). This
-//     only diverges from the spec around isolate characters, which are
-//     zero-width and rare in UI text.
+// - Rule N0 (bracket pairs) is not implemented; paired brackets stay ON
+// and resolve through N1-N2 like other neutrals.
+// - Directional isolates (LRI/RLI/FSI/PDI) do not start isolating run
+// sequences; the whole line is one sequence (BD13 is collapsed). This
+// only diverges from the spec around isolate characters, which are
+// zero-width and rare in UI text.
 //
 // Class data (AL/AN/R/EN/ES/ET/CS ranges) mirrors the Unicode Character
 // Database; other classes derive from the standard unicode package tables.
@@ -218,7 +218,7 @@ func reorderBidiLevels(levels []int) []int {
 // remaining sequence is reversed at each level from the highest down to the
 // paragraph's lowest odd level, and dropped positions are skipped in the
 // output. drop marks the removed positions; baseLevel is the paragraph's
-// embedding level (0 LTR / 1 RTL for the top-level cases this port models).
+// embedding level (0 LTR / 1 RTL for the top-level cases this implementation models).
 func reorderBidiLine(levels []int, drop []bool, baseLevel int) []int {
 	// Compacted view: kept[i] = original index of the i-th non-dropped char.
 	kept := make([]int, 0, len(levels))

@@ -42,7 +42,7 @@ func listRow(ix int, h float32) gpui.Element {
 }
 
 // TestListFollowBottomPinsToNewItems verifies the follow-mode semantics
-// (upstream list.rs FollowMode::Tail): with FollowBottom enabled the view
+// (FollowMode.Tail): with FollowBottom enabled the view
 // stays pinned to the bottom when items extend the list, stops following
 // when the user scrolls away, re-engages at the bottom, and pins again on
 // further growth.
@@ -66,7 +66,7 @@ func TestListFollowBottomPinsToNewItems(t *testing.T) {
 	}
 
 	// Items extend the list: the view stays pinned to the bottom
-	// (upstream layout() anchors the scroll at the end while following).
+	// (layout anchors the scroll at the end while following).
 	list.SetItemCount(8)
 	handleDraw(win)
 	if top := list.LogicalScrollTop(); top != 3 {
@@ -76,8 +76,8 @@ func TestListFollowBottomPinsToNewItems(t *testing.T) {
 		t.Fatalf("visible range end = %d, want 8 (last items rendered)", to)
 	}
 
-	// Scrolling away from the bottom stops tail-following (upstream
-	// paint_scroll: delta.y > 0 stops following) ...
+	// Scrolling away from the bottom stops tail-following (
+	// paint_scroll: delta.y > 0 stops following)...
 	dispatchScroll(t, hw, 100, 50, 3)
 	handleDraw(win)
 	if list.IsFollowingTail() {
@@ -87,7 +87,7 @@ func TestListFollowBottomPinsToNewItems(t *testing.T) {
 		t.Fatalf("logical scroll top after scrolling up = %d, want 0", top)
 	}
 
-	// ... and scrolling back to the bottom re-engages it (upstream layout():
+	//... and scrolling back to the bottom re-engages it (layout:
 	// scroll_offset + available_height >= total_height - 1).
 	dispatchScroll(t, hw, 100, 50, -3)
 	handleDraw(win)
@@ -135,7 +135,7 @@ func TestListUnfollowStopsPinning(t *testing.T) {
 
 // TestListOnScrollHandler verifies the scroll handler fires after each paint
 // with the logical scroll top, the visible item count and the total item
-// count (upstream ListState::set_scroll_handler / ListScrollEvent).
+// count (ListState.set_scroll_handler / ListScrollEvent).
 func TestListOnScrollHandler(t *testing.T) {
 	var list *List
 	calls := 0
@@ -178,7 +178,7 @@ func TestListOnScrollHandler(t *testing.T) {
 
 // TestListScrollbarPaintsTrackAndThumb verifies WithScrollbar paints a thin
 // track+thumb quad pair after the items, driven by the scroll offsets, and
-// registers a grab-zone hitbox for interaction (upstream scrollbar drag).
+// registers a grab-zone hitbox for interaction (scrollbar drag).
 func TestListScrollbarPaintsTrackAndThumb(t *testing.T) {
 	var list *List
 	win, hw := openListWindow(t, 200, 100, func(w *gpui.Window) gpui.Element {
@@ -225,7 +225,7 @@ func TestListScrollbarPaintsTrackAndThumb(t *testing.T) {
 }
 
 // TestListScrollbarDragScrolls verifies dragging the scrollbar thumb
-// scrolls the list proportionally to the pointer travel (upstream
+// scrolls the list proportionally to the pointer travel (
 // set_offset_from_scrollbar): pressing the thumb, dragging to the bottom of
 // the track and releasing lands the list at the bottom (logical top = the
 // last page of items), and IsScrollbarDragging tracks the gesture.
@@ -320,7 +320,7 @@ func findScrollbarQuads(t *testing.T, quads []render.Quad, x float32) (*render.Q
 }
 
 // TestListLogicalScrollOffset verifies the full logical scroll anchor
-// (upstream ListOffset{item_ix, offset_in_item}): scrolling by non-item
+// (ListOffset{item_ix, offset_in_item}): scrolling by non-item
 // amounts reports the item at the viewport top plus the pixels into it.
 func TestListLogicalScrollOffset(t *testing.T) {
 	var list *List

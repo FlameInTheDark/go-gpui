@@ -1,6 +1,6 @@
 // Package headless provides a platform backend that renders scenes to
-// in-memory images instead of a window (gpui's headless platform; used by
-// tests and the PNG example gallery).
+// in-memory images instead of a window (used by tests and the PNG example
+// gallery).
 package headless
 
 import (
@@ -117,6 +117,11 @@ func (p *Platform) DispatchOnMainThread(f func()) { f() }
 
 // Now returns the wall clock.
 func (p *Platform) Now() time.Time { return time.Now() }
+
+// RunsEventLoop reports false: the headless backend has no event loop and
+// runs DispatchOnMainThread inline, so frame pacing stays caller-driven
+// (tests call Draw explicitly). See platform.EventLoopBackend.
+func (p *Platform) RunsEventLoop() bool { return false }
 
 // TextSystem returns the shared text system (lazily built from system
 // fonts).
@@ -332,12 +337,12 @@ func (p *Platform) Windows() []*Window {
 }
 
 // PromptForPaths is a no-op on the headless platform (no native dialogs in
-// tests): reports cancelled (upstream prompt_for_paths).
+// tests): reports cancelled (prompt_for_paths).
 func (p *Platform) PromptForPaths(options platform.FileDialogOptions) ([]string, bool) {
 	return nil, false
 }
 
-// PromptForPath is a no-op on the headless platform (upstream
+// PromptForPath is a no-op on the headless platform (
 // prompt_for_new_path).
 func (p *Platform) PromptForPath(options platform.FileDialogOptions) (string, bool) {
 	return "", false

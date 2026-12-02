@@ -1,7 +1,6 @@
-// Package color is a Go port of gpui's color system (color.rs, colors.rs):
-// Hsla/Rgba with the exact upstream conversion algorithms, alpha blending,
-// backgrounds (solid, linear gradients incl. Oklab interpolation, patterns)
-// and the default component palette.
+// Package color implements a color system: Hsla/Rgba with the exact
+// conversion algorithms, alpha blending, backgrounds (solid, linear gradients
+// incl. Oklab interpolation, patterns) and the default component palette.
 package color
 
 import (
@@ -48,7 +47,7 @@ func (c Rgba) Opacity(factor float32) Rgba {
 func (c Rgba) Alpha(a float32) Rgba { c.A = clamp01(a); return c }
 
 // Blend composites other over c (alpha-over). The result keeps the
-// background's alpha, matching upstream Rgba::blend.
+// background's alpha, matching Rgba.Blend.
 func (c Rgba) Blend(other Rgba) Rgba {
 	if other.A >= 1.0 {
 		return other
@@ -64,7 +63,7 @@ func (c Rgba) Blend(other Rgba) Rgba {
 	}
 }
 
-// ToU32 packs to 0xRRGGBBAA (components truncated like Rust's `as u32`).
+// ToU32 packs to 0xRRGGBBAA, truncating each component to a byte.
 func (c Rgba) ToU32() uint32 {
 	r := uint32(c.R * 255.0)
 	g := uint32(c.G * 255.0)
@@ -73,7 +72,7 @@ func (c Rgba) ToU32() uint32 {
 	return (r << 24) | (g << 16) | (b << 8) | a
 }
 
-// Hsla converts to HSLA using the upstream algorithm.
+// Hsla converts to HSLA using the algorithm.
 func (c Rgba) Hsla() Hsla {
 	max := c.R
 	if c.G > max {
@@ -225,7 +224,7 @@ func TransparentWhite() Hsla { return Hsla{H: 0, S: 0, L: 1, A: 0} }
 // Red is opaque red.
 func Red() Hsla { return Hsla{H: 0, S: 1, L: 0.5, A: 1} }
 
-// Green is the upstream green (h=1/3, s=1, l=0.25).
+// Green is the green (h=1/3, s=1, l=0.25).
 func Green() Hsla { return Hsla{H: 1.0 / 3.0, S: 1, L: 0.25, A: 1} }
 
 // Blue is opaque blue.
@@ -250,10 +249,10 @@ func (c Hsla) IsTransparent() bool { return c.A == 0 }
 // IsOpaque reports a == 1.
 func (c Hsla) IsOpaque() bool { return c.A == 1 }
 
-// ToRgb converts to RGBA using the upstream algorithm (operating directly
+// ToRgb converts to RGBA using the algorithm (operating directly
 // in sRGB space).
 func (c Hsla) ToRgb() Rgba {
-	// Match the exact upstream formula.
+	// Match the exact formula.
 	h, s, l := c.H, c.S, c.L
 	cc := (1.0 - abs32(2.0*l-1.0)) * s
 	x := cc * (1.0 - abs32(modTwo(h*6.0)-1.0))
@@ -308,12 +307,12 @@ func (c Hsla) Alpha(a float32) Hsla { c.A = clamp01(a); return c }
 // Rgba converts to RGBA.
 func (c Hsla) Rgba() Rgba { return c.ToRgb() }
 
-// String formats like the upstream Display impl.
+// String formats the value as an hsla() string.
 func (c Hsla) String() string {
 	return fmt.Sprintf("hsla(%.2f, %.2f%%, %.2f%%, %.2f)", c.H*360, c.S*100, c.L*100, c.A)
 }
 
-// Cmp compares HSLA channels with f32::total_cmp semantics.
+// Cmp compares HSLA channels with f32.total_cmp semantics.
 func (c Hsla) Cmp(o Hsla) int {
 	if v := totalCmp32(c.H, o.H); v != 0 {
 		return v
@@ -327,7 +326,7 @@ func (c Hsla) Cmp(o Hsla) int {
 	return totalCmp32(c.A, o.A)
 }
 
-// Equal compares with total_cmp ordering like the upstream PartialEq.
+// Equal compares with total_cmp ordering like the PartialEq.
 func (c Hsla) Equal(o Hsla) bool { return c.Cmp(o) == 0 }
 
 func clamp01(v float32) float32 {
@@ -423,8 +422,8 @@ const (
 	BackgroundTagCheckerboard BackgroundTag = 3
 )
 
-// Background is a fill: solid color, gradient or pattern. It mirrors the
-// upstream repr(C) struct with a tag.
+// Background is a fill: solid color, gradient or pattern. It is a tagged
+// union: the tag selects which field is active.
 type Background struct {
 	Tag                          BackgroundTag
 	ColorSpace                   ColorSpace
@@ -516,7 +515,7 @@ func (b Background) IsTransparent() bool {
 }
 
 // ---------------------------------------------------------------------------
-// Default palette (colors.rs)
+// Default palette
 // ---------------------------------------------------------------------------
 
 // Colors is the default gpui component palette.
@@ -594,7 +593,7 @@ func ColorsForAppearance(appearance WindowAppearance) Colors {
 }
 
 // ---------------------------------------------------------------------------
-// WCAG contrast helpers (from crates/ui color_contrast.rs)
+// WCAG contrast helpers
 // ---------------------------------------------------------------------------
 
 // RelativeLuminance computes the WCAG relative luminance of an sRGB color.
@@ -617,8 +616,8 @@ func ContrastRatio(a, b Rgba) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
-// modTwo computes v mod 2 with a non-negative result (Rust's
-// `.rem_euclid(2.0)` equivalent used by the HSL->RGB sector math).
+// modTwo computes v mod 2 with a non-negative result, as needed by the
+// HSL->RGB sector math.
 func modTwo(v float32) float32 {
 	v = float32(math.Mod(float64(v), 2.0))
 	if v < 0 {

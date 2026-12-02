@@ -199,7 +199,7 @@ func TestBindingPrecedence(t *testing.T) {
 	ctx := []KeyContext{mustCtx(t, "Editor")}
 	ctrlP, _ := ParseKeystroke("ctrl-p", OSLinux)
 	matched, _ := km.BindingsForInput([]Keystroke{ctrlP}, ctx)
-	// Like upstream, both matches are returned in precedence order (the
+	// Both matches are returned in precedence order (the
 	// user binding first); the dispatch loop stops at the first unless
 	// propagation continues.
 	if len(matched) != 2 || matched[0].Action.Name() != "a::User" || matched[1].Action.Name() != "a::Default" {

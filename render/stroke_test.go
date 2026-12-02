@@ -10,7 +10,7 @@ import (
 // TestStrokeOpenPathRaster verifies that stroking an open polyline (the
 // shape of a UI icon checkmark) rasterizes ink along the whole path with
 // no spurious closing segment, and that both stroke sides survive the
-// sign-normalized curve reconstruction (regression: contours() used to
+// sign-normalized curve reconstruction (regression: contours used to
 // drop the endpoint of direction-flipped curves).
 func TestStrokeOpenPathRaster(t *testing.T) {
 	r := NewRasterizer(40, 40, NewAtlas())
@@ -66,7 +66,7 @@ func TestStrokeOpenPathRaster(t *testing.T) {
 		}
 	}
 	// An explicitly closed variant adds a segment back to the start, so
-	// it must leave strictly more ink than the open stroke; if Build()
+	// it must leave strictly more ink than the open stroke; if Build
 	// auto-closed open paths the two counts would match.
 	closedPB := NewPathBuilder()
 	closedPB.MoveTo(geometry.Point[float32]{X: 2, Y: 8})

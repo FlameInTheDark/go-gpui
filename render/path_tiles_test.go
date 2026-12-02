@@ -7,7 +7,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
 
-// Ports of crates/gpui/src/path_winding.rs tests.
+// Path tiling test helpers.
 
 func squareCurves(left, top, right, bottom float32) []PathCurve {
 	var b PathBuilder

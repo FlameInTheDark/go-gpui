@@ -2,10 +2,10 @@
 // window, sends synthetic clicks/keys, and captures screenshots so scripts
 // can verify that interactive windows really respond to input.
 //
-//	DISPLAY=:99 go run ./cmd/x11live -do find
-//	DISPLAY=:99 go run ./cmd/x11live -do click - 300,15
-//	DISPLAY=:99 go run ./cmd/x11live -do key - 116
-//	DISPLAY=:99 go run ./cmd/x11live -do shot - /tmp/shot.png
+//	DISPLAY=: 99 go run./cmd/x11live -do find
+//	DISPLAY=: 99 go run./cmd/x11live -do click - 300, 15
+//	DISPLAY=: 99 go run./cmd/x11live -do key - 116
+//	DISPLAY=: 99 go run./cmd/x11live -do shot - /tmp/shot.png
 package main
 
 import (

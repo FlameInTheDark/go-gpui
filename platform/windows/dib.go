@@ -113,7 +113,7 @@ func parseDIBHeader(b []byte) (dibHeader, bool) {
 
 // parseDIB decodes a CF_DIB / CF_DIBV5 clipboard bitmap into an RGBA image.
 // Handles 32bpp BI_RGB/BI_BITFIELDS and 24bpp BI_RGB; returns ok=false for
-// formats the port cannot decode.
+// formats this implementation cannot decode.
 func parseDIB(b []byte) (image.Image, bool) {
 	h, ok := parseDIBHeader(b)
 	if !ok {

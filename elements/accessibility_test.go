@@ -9,7 +9,7 @@ import (
 
 // TestAccessibilityTreeRecordsButtonsAndText verifies the a11y tree:
 // clickable divs record button nodes (with tooltip labels as fallback),
-// explicit A11y() roles are honored, and text elements record static
+// explicit A11y roles are honored, and text elements record static
 // text nodes with their value.
 func TestAccessibilityTreeRecordsButtonsAndText(t *testing.T) {
 	w := openAnchoredWindow(t, 300, 200, func(w *gpui.Window) gpui.Element {

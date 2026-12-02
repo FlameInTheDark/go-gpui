@@ -1,6 +1,6 @@
 package layout
 
-// computeBlock ports taffy's block layout (compute/block.rs), condensed:
+// computeBlock implements the layout engine's block layout, condensed:
 // children stack vertically; horizontal geometry follows margins/size;
 // auto width stretches to the container; auto height is the content sum.
 func (t *Tree) computeBlock(node Node, style *Style, input layoutInput) layoutOutput {
@@ -45,8 +45,8 @@ func (t *Tree) computeBlock(node Node, style *Style, input layoutInput) layoutOu
 			childW = innerW - cm[1] - cm[3]
 			childW = clampInto(childW, cs.MinSize.Width.MaybeResolve(innerW, 0), cs.MaxSize.Width.ResolveLoose(innerW))
 		}
-		// Vertical available space in block flow is indefinite (taffy
-		// block.rs: AvailableSpace::MaxContent); width is the inner width.
+		// Vertical available space in block flow is indefinite (the layout engine
+		//: AvailableSpace.MaxContent); width is the inner width.
 		avail := DefiniteAvailable(innerW, 0).WithHeightMaxContent()
 		out := compute(t, child, layoutInput{
 			known:       SizeDimension{Width: LengthDimension(childW), Height: cs.Size.Height},
@@ -108,14 +108,14 @@ func (t *Tree) computeBlock(node Node, style *Style, input layoutInput) layoutOu
 }
 
 // layoutAbsolute positions an absolutely-positioned child inside a
-// container's padding box, following taffy's oof (out-of-flow) module in
+// container's padding box, following the layout engine's oof (out-of-flow) module in
 // condensed form: both-side insets win, then size, then shrink-to-fit.
 //
 // CSS containing block semantics: the insets resolve against the PADDING
 // box, so converting them to the border-box coordinates children are
 // stored in means adding the container's border+padding offset. The
 // static-position fallback below already did this; the inset branches
-// must too, or an Absolute().Left(16) inside an 8px-padded field lands 8px
+// must too, or an Absolute.Left(16) inside an 8px-padded field lands 8px
 // left of the text (the caret ghosting in the settings inputs).
 func (t *Tree) layoutAbsolute(child Node, cs *Style, available AvailableSpace, innerW, innerH float32, border, padding [4]float32, commit bool) {
 	// Padding-box size (content + the container's own padding).
@@ -149,7 +149,7 @@ func (t *Tree) layoutAbsolute(child Node, cs *Style, available AvailableSpace, i
 
 	// Shrink-to-fit when the width is not definite: min(max-content, max(
 	// min-content, available)) approximated by max-content clamped. The
-	// measurement passes forceRelative: without it compute() would route
+	// measurement passes forceRelative: without it compute would route
 	// the still-absolute node back here, recursing forever.
 	if !wDef {
 		out := compute(t, child, layoutInput{
@@ -226,7 +226,7 @@ func LengthOrAuto(v float32, def bool) Dimension {
 }
 
 // ComputeLayoutWithRoot runs layout treating the given node as a root whose
-// position is (0,0).
+// position is (0, 0).
 func (t *Tree) ComputeLayoutWithRoot(root Node, available AvailableSpace) {
 	t.ComputeLayout(root, available)
 	l := t.layouts[root]

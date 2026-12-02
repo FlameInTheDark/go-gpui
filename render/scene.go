@@ -35,6 +35,11 @@ type Quad struct {
 	CornerRadii  geometry.Corners[geometry.ScaledPixels]
 	BorderWidths geometry.Edges[geometry.ScaledPixels]
 	BorderStyle  uint8 // 0 solid, 1 dashed
+	// BorderDashedLength and BorderDashedGap are the dash length and gap as
+	// multiples of the border width (Quad.border_dashed_length /
+	// border_dashed_gap; defaults 2 and 1 when zero).
+	BorderDashedLength float32
+	BorderDashedGap    float32
 }
 
 // Shadow is a (possibly blurred, possibly inset) rounded-rect shadow.
@@ -50,6 +55,19 @@ type Shadow struct {
 	Inset       bool
 }
 
+// BackdropFilter blurs the content already painted behind Bounds and
+// composites the result back inside the rounded rectangle (CSS
+// backdrop-filter). Filters with no visible
+// blur are not recorded at all.
+type BackdropFilter struct {
+	Order           uint32
+	Bounds          geometry.Bounds[geometry.ScaledPixels]
+	ContentMask     ContentMask
+	CornerRadii     geometry.Corners[geometry.ScaledPixels]
+	CornerSmoothing float32
+	BlurRadius      geometry.ScaledPixels
+}
+
 // Underline is a straight or wavy text decoration.
 type Underline struct {
 	Order       uint32
@@ -62,7 +80,7 @@ type Underline struct {
 
 // AtlasTile identifies a tile in the sprite atlas. Offset is the content
 // offset (glyph bearing) in device pixels, stored so cache hits keep it
-// (upstream AtlasTile::offset).
+// (AtlasTile.offset).
 type AtlasTile struct {
 	TextureIndex uint32
 	TileID       uint32
@@ -128,26 +146,28 @@ type PaintedPath struct {
 	Color       gc.Background
 }
 
-// primitiveKind orders batches: Shadow < Quad < Path < Underline <
-// MonochromeSprite < SubpixelSprite < PolychromeSprite.
+// primitiveKind orders batches: Shadow < BackdropFilter < Quad < Path <
+// Underline < MonochromeSprite < SubpixelSprite < PolychromeSprite.
 type primitiveKind uint8
 
 const (
-	kindShadow primitiveKind = 0
-	kindQuad   primitiveKind = 1
-	kindPath   primitiveKind = 2
-	kindUnder  primitiveKind = 3
-	kindMono   primitiveKind = 4
-	kindSub    primitiveKind = 5
-	kindPoly   primitiveKind = 6
+	kindShadow   primitiveKind = 0
+	kindBackdrop primitiveKind = 1
+	kindQuad     primitiveKind = 2
+	kindPath     primitiveKind = 3
+	kindUnder    primitiveKind = 4
+	kindMono     primitiveKind = 5
+	kindSub      primitiveKind = 6
+	kindPoly     primitiveKind = 7
 )
 
 // Scene accumulates primitives for one frame. Insert order is z-order;
 // layers hoist their contents above earlier siblings.
 type Scene struct {
-	// Shadows, Quads, etc. are the primitive lists, sorted by (order, kind)
-	// after Finish.
+	// Shadows, BackdropFilters, Quads, etc. are the primitive lists, sorted by
+	// (order, kind) after Finish.
 	Shadows         []Shadow
+	BackdropFilters []BackdropFilter
 	Quads           []Quad
 	Paths           []PaintedPath
 	Underlines      []Underline
@@ -189,6 +209,12 @@ func (s *Scene) PopLayer() {
 
 // InsertShadow adds a shadow primitive.
 func (s *Scene) InsertShadow(sh Shadow) { sh.Order = s.takeOrder(); s.Shadows = append(s.Shadows, sh) }
+
+// InsertBackdropFilter adds a backdrop blur primitive.
+func (s *Scene) InsertBackdropFilter(f BackdropFilter) {
+	f.Order = s.takeOrder()
+	s.BackdropFilters = append(s.BackdropFilters, f)
+}
 
 // InsertQuad adds a quad primitive.
 func (s *Scene) InsertQuad(q Quad) { q.Order = s.takeOrder(); s.Quads = append(s.Quads, q) }
@@ -239,21 +265,100 @@ func (s *Scene) takeOrder() uint32 {
 
 // Empty reports whether the scene has no primitives.
 func (s *Scene) Empty() bool {
-	return len(s.Shadows)+len(s.Quads)+len(s.Paths)+len(s.Underlines)+
+	return len(s.Shadows)+len(s.BackdropFilters)+len(s.Quads)+len(s.Paths)+len(s.Underlines)+
 		len(s.MonoSprites)+len(s.SubpixelSprites)+len(s.PolySprites) == 0
 }
 
-// Finish sorts all primitive lists by (order, kind) so painting the lists
-// back-to-front in kind order produces correct z. The renderer interleaves
-// explicitly via sortedIndices.
+// Finish prepares the primitive lists for painting. Insert order is draw
+// order, and takeOrder only ever issues non-decreasing orders (a layer hands
+// its single order to everything painted inside it), so each list is already
+// sorted by Order. The sorts performed are therefore no-ops here; we
+// only re-sort a list that was mutated out of order by direct slice access.
+// This runs on every frame, and sorting ~10k primitives (plus the closures)
+// was measurable overhead.
 func (s *Scene) Finish() {
-	sort.SliceStable(s.Shadows, func(a, b int) bool { return s.Shadows[a].Order < s.Shadows[b].Order })
-	sort.SliceStable(s.Quads, func(a, b int) bool { return s.Quads[a].Order < s.Quads[b].Order })
-	sort.SliceStable(s.Paths, func(a, b int) bool { return s.Paths[a].Order < s.Paths[b].Order })
-	sort.SliceStable(s.Underlines, func(a, b int) bool { return s.Underlines[a].Order < s.Underlines[b].Order })
-	sort.SliceStable(s.MonoSprites, func(a, b int) bool { return s.MonoSprites[a].Order < s.MonoSprites[b].Order })
-	sort.SliceStable(s.SubpixelSprites, func(a, b int) bool { return s.SubpixelSprites[a].Order < s.SubpixelSprites[b].Order })
-	sort.SliceStable(s.PolySprites, func(a, b int) bool { return s.PolySprites[a].Order < s.PolySprites[b].Order })
+	if !ordersAscending(s.Shadows, func(q Shadow) uint32 { return q.Order }) {
+		sort.SliceStable(s.Shadows, func(a, b int) bool { return s.Shadows[a].Order < s.Shadows[b].Order })
+	}
+	if !ordersAscending(s.BackdropFilters, func(f BackdropFilter) uint32 { return f.Order }) {
+		sort.SliceStable(s.BackdropFilters, func(a, b int) bool { return s.BackdropFilters[a].Order < s.BackdropFilters[b].Order })
+	}
+	if !ordersAscending(s.Quads, func(q Quad) uint32 { return q.Order }) {
+		sort.SliceStable(s.Quads, func(a, b int) bool { return s.Quads[a].Order < s.Quads[b].Order })
+	}
+	if !ordersAscending(s.Paths, func(p PaintedPath) uint32 { return p.Order }) {
+		sort.SliceStable(s.Paths, func(a, b int) bool { return s.Paths[a].Order < s.Paths[b].Order })
+	}
+	if !ordersAscending(s.Underlines, func(u Underline) uint32 { return u.Order }) {
+		sort.SliceStable(s.Underlines, func(a, b int) bool { return s.Underlines[a].Order < s.Underlines[b].Order })
+	}
+	if !ordersAscending(s.MonoSprites, func(sp MonochromeSprite) uint32 { return sp.Order }) {
+		sort.SliceStable(s.MonoSprites, func(a, b int) bool { return s.MonoSprites[a].Order < s.MonoSprites[b].Order })
+	}
+	if !ordersAscending(s.SubpixelSprites, func(sp SubpixelSprite) uint32 { return sp.Order }) {
+		sort.SliceStable(s.SubpixelSprites, func(a, b int) bool { return s.SubpixelSprites[a].Order < s.SubpixelSprites[b].Order })
+	}
+	if !ordersAscending(s.PolySprites, func(sp PolychromeSprite) uint32 { return sp.Order }) {
+		sort.SliceStable(s.PolySprites, func(a, b int) bool { return s.PolySprites[a].Order < s.PolySprites[b].Order })
+	}
+}
+
+func ordersAscending[T any](list []T, order func(T) uint32) bool {
+	for i := 1; i < len(list); i++ {
+		if order(list[i]) < order(list[i-1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func shadowOrderAt(l []Shadow, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func backdropOrderAt(l []BackdropFilter, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func quadOrderAt(l []Quad, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func pathOrderAt(l []PaintedPath, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func underlineOrderAt(l []Underline, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func monoOrderAt(l []MonochromeSprite, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func subpixelOrderAt(l []SubpixelSprite, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
+}
+func polyOrderAt(l []PolychromeSprite, i int) uint32 {
+	if i < len(l) {
+		return l[i].Order
+	}
+	return ^uint32(0)
 }
 
 // SortedIndices returns all primitives as an interleaved, globally sorted
@@ -261,38 +366,62 @@ func (s *Scene) Finish() {
 // renderer paints back to front. The scratch slice is reused across
 // calls (a full-window repaint runs this every frame; without reuse
 // each frame allocated a fresh list).
+//
+// Every list is already sorted by Order (see Finish), so this merges the
+// eight lists instead of re-sorting the concatenation.
 func (s *Scene) SortedIndices() []orderIndex {
+	n := len(s.Shadows) + len(s.BackdropFilters) + len(s.Quads) + len(s.Paths) + len(s.Underlines) +
+		len(s.MonoSprites) + len(s.SubpixelSprites) + len(s.PolySprites)
 	all := s.sortedScratch[:0]
-	for i := range s.Shadows {
-		all = append(all, orderIndex{s.Shadows[i].Order, kindShadow, i})
+	if cap(all) < n {
+		all = make([]orderIndex, 0, n)
 	}
-	for i := range s.Quads {
-		all = append(all, orderIndex{s.Quads[i].Order, kindQuad, i})
-	}
-	for i := range s.Paths {
-		all = append(all, orderIndex{s.Paths[i].Order, kindPath, i})
-	}
-	for i := range s.Underlines {
-		all = append(all, orderIndex{s.Underlines[i].Order, kindUnder, i})
-	}
-	for i := range s.MonoSprites {
-		all = append(all, orderIndex{s.MonoSprites[i].Order, kindMono, i})
-	}
-	for i := range s.SubpixelSprites {
-		all = append(all, orderIndex{s.SubpixelSprites[i].Order, kindSub, i})
-	}
-	for i := range s.PolySprites {
-		all = append(all, orderIndex{s.PolySprites[i].Order, kindPoly, i})
-	}
-	sort.SliceStable(all, func(a, b int) bool {
-		if all[a].order != all[b].order {
-			return all[a].order < all[b].order
+	s.sortedScratch = all
+
+	var cursor [8]int
+	var head [8]uint32 // next unmerged Order per kind; ^0 when exhausted
+	head[0] = shadowOrderAt(s.Shadows, 0)
+	head[1] = backdropOrderAt(s.BackdropFilters, 0)
+	head[2] = quadOrderAt(s.Quads, 0)
+	head[3] = pathOrderAt(s.Paths, 0)
+	head[4] = underlineOrderAt(s.Underlines, 0)
+	head[5] = monoOrderAt(s.MonoSprites, 0)
+	head[6] = subpixelOrderAt(s.SubpixelSprites, 0)
+	head[7] = polyOrderAt(s.PolySprites, 0)
+
+	for len(all) < n {
+		kind := -1
+		minOrder := ^uint32(0)
+		for k := 0; k < 8; k++ {
+			if head[k] < minOrder {
+				minOrder = head[k]
+				kind = k
+			}
 		}
-		if all[a].kind != all[b].kind {
-			return all[a].kind < all[b].kind
+		if kind < 0 {
+			break
 		}
-		return all[a].index < all[b].index
-	})
+		all = append(all, orderIndex{minOrder, primitiveKind(kind), cursor[kind]})
+		cursor[kind]++
+		switch kind {
+		case 0:
+			head[0] = shadowOrderAt(s.Shadows, cursor[0])
+		case 1:
+			head[1] = backdropOrderAt(s.BackdropFilters, cursor[1])
+		case 2:
+			head[2] = quadOrderAt(s.Quads, cursor[2])
+		case 3:
+			head[3] = pathOrderAt(s.Paths, cursor[3])
+		case 4:
+			head[4] = underlineOrderAt(s.Underlines, cursor[4])
+		case 5:
+			head[5] = monoOrderAt(s.MonoSprites, cursor[5])
+		case 6:
+			head[6] = subpixelOrderAt(s.SubpixelSprites, cursor[6])
+		case 7:
+			head[7] = polyOrderAt(s.PolySprites, cursor[7])
+		}
+	}
 	return all
 }
 
@@ -302,6 +431,7 @@ func (s *Scene) IsEmpty() bool { return s.Empty() }
 // Reset clears the scene for reuse.
 func (s *Scene) Reset() {
 	s.Shadows = s.Shadows[:0]
+	s.BackdropFilters = s.BackdropFilters[:0]
 	s.Quads = s.Quads[:0]
 	s.Paths = s.Paths[:0]
 	s.Underlines = s.Underlines[:0]

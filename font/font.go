@@ -1,5 +1,5 @@
 // Package font defines font descriptor types shared by the style and text
-// systems (ported from gpui's text_system.rs descriptor types).
+// systems.
 package font
 
 import (
@@ -66,7 +66,7 @@ func EmptyFeatures() FontFeatures { return FontFeatures{} }
 
 // ParseFeatures parses a string like "ss01, calt=0, liga" into features.
 // Tags must be exactly four ASCII alphanumerics; values are optional
-// (default 1). Invalid entries are skipped, mirroring upstream leniency.
+// (default 1). Invalid entries are skipped.
 func ParseFeatures(s string) FontFeatures {
 	var f FontFeatures
 	for _, part := range strings.Split(s, ",") {
@@ -231,12 +231,48 @@ func (f FontFallbacks) List() []string {
 // IsEmpty reports whether there are no fallbacks.
 func (f FontFallbacks) IsEmpty() bool { return len(f.families) == 0 }
 
-// Font describes a font: family, weight, style, features and fallbacks.
-// It is a cache key, so two fonts that should shape differently must not
-// compare equal.
+// FontWidth is a font width as a percentage of the normal width
+// (CSS font-stretch). 100 is normal; the zero value is
+// treated as normal so existing Font literals keep their meaning.
+type FontWidth float32
+
+// Common font width percentages.
+const (
+	// WidthUltraCondensed is 50% of normal width.
+	WidthUltraCondensed FontWidth = 50
+	// WidthExtraCondensed is 62.5% of normal width.
+	WidthExtraCondensed FontWidth = 62.5
+	// WidthCondensed is 75% of normal width.
+	WidthCondensed FontWidth = 75
+	// WidthSemiCondensed is 87.5% of normal width.
+	WidthSemiCondensed FontWidth = 87.5
+	// WidthNormal is 100% of normal width.
+	WidthNormal FontWidth = 100
+	// WidthSemiExpanded is 112.5% of normal width.
+	WidthSemiExpanded FontWidth = 112.5
+	// WidthExpanded is 125% of normal width.
+	WidthExpanded FontWidth = 125
+	// WidthExtraExpanded is 150% of normal width.
+	WidthExtraExpanded FontWidth = 150
+	// WidthUltraExpanded is 200% of normal width.
+	WidthUltraExpanded FontWidth = 200
+)
+
+// Percent returns the width as a percentage, mapping the zero value to 100.
+func (w FontWidth) Percent() float32 {
+	if w <= 0 {
+		return 100
+	}
+	return float32(w)
+}
+
+// Font describes a font: family, weight, width, style, features and
+// fallbacks. It is a cache key, so two fonts that should shape differently
+// must not compare equal.
 type Font struct {
 	Family    string
 	Weight    FontWeight
+	Width     FontWidth
 	Style     FontStyle
 	Features  FontFeatures
 	Fallbacks *FontFallbacks
@@ -262,6 +298,9 @@ func (f Font) WithWeight(w FontWeight) Font { f.Weight = w; return f }
 // WithStyle returns a copy with the given style.
 func (f Font) WithStyle(s FontStyle) Font { f.Style = s; return f }
 
+// WithWidth returns a copy with the given font width percentage.
+func (f Font) WithWidth(w FontWidth) Font { f.Width = w; return f }
+
 // WithFeatures returns a copy with the given features.
 func (f Font) WithFeatures(feats FontFeatures) Font { f.Features = feats.Clone(); return f }
 
@@ -272,10 +311,13 @@ func (f Font) WithFallbacks(fb FontFallbacks) Font {
 	return f
 }
 
-// Less orders fonts by family, then weight, then style.
+// Less orders fonts by family, then width, weight, then style.
 func (f Font) Less(o Font) bool {
 	if f.Family != o.Family {
 		return f.Family < o.Family
+	}
+	if f.Width.Percent() != o.Width.Percent() {
+		return f.Width.Percent() < o.Width.Percent()
 	}
 	if f.Weight != o.Weight {
 		return f.Weight < o.Weight
@@ -284,7 +326,7 @@ func (f Font) Less(o Font) bool {
 }
 
 // SystemFamilyFor maps virtual family names to concrete families
-// (upstream font_name_with_fallbacks, Linux table).
+// (font_name_with_fallbacks, Linux table).
 func SystemFamilyFor(name string) string {
 	switch name {
 	case ".SystemUIFont":

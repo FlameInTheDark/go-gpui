@@ -10,7 +10,7 @@ import (
 
 // resolveGestureTuning converts the platform's registered tuning options
 // (platform.SetGestureTuning) into the recognizer's feel constants,
-// falling back to GPUI's own defaults (upstream GestureTuning::default()).
+// falling back to the toolkit's own defaults (GestureTuning.default).
 func resolveGestureTuning() gestures.GestureTuning {
 	tuning := gestures.DefaultGestureTuning()
 	opts := platform.GestureTuning()
@@ -44,7 +44,7 @@ func resolveGestureTuning() gestures.GestureTuning {
 }
 
 // handleTouchEvent feeds a raw touch through the portable recognizer and
-// dispatches the recognized gestures (upstream Window::dispatch_touch).
+// dispatches the recognized gestures (Window.dispatch_touch).
 func (w *Window) handleTouchEvent(event platform.TouchEvent) platform.DispatchEventResult {
 	recognized := w.touchGestures.HandleEvent(event)
 	tapped := false
@@ -62,7 +62,7 @@ func (w *Window) handleTouchEvent(event platform.TouchEvent) platform.DispatchEv
 	// The platform's touch-release handler may inspect the input handler
 	// as soon as this dispatch returns. Input handlers are registered
 	// during draw, so draw now to make them reflect any focus change the
-	// tap just caused (upstream draws when a tap left the window dirty).
+	// tap just caused (draws when a tap left the window dirty).
 	if tapped && w.dirty && w.drawPhase == PhaseNone {
 		w.Draw()
 	}
@@ -73,7 +73,7 @@ func (w *Window) handleTouchEvent(event platform.TouchEvent) platform.DispatchEv
 }
 
 // dispatchRecognizedGesture routes one recognized gesture through the
-// window's existing input paths (upstream
+// window's existing input paths (
 // dispatch_recognized_touch_gesture).
 func (w *Window) dispatchRecognizedGesture(gesture gestures.RecognizedGesture) {
 	switch {
@@ -116,7 +116,7 @@ func (w *Window) dispatchRecognizedGesture(gesture gestures.RecognizedGesture) {
 }
 
 // scheduleLongPressTimer arms the pending long-press offer after a touch
-// starts (upstream schedule_long_press_timer): after the long-press
+// starts (schedule_long_press_timer): after the long-press
 // duration elapses, the pending touch is offered to element listeners.
 func (w *Window) scheduleLongPressTimer() {
 	w.cancelLongPressTimer()
@@ -152,7 +152,7 @@ func (w *Window) dispatchOnMainThread(f func()) {
 }
 
 // scheduleTouchMomentumTick drives post-fling momentum one frame at a
-// time (upstream schedule_touch_momentum_tick through on_next_frame).
+// time through OnNextFrame.
 func (w *Window) scheduleTouchMomentumTick() {
 	w.nextFrameCallbacks = append(w.nextFrameCallbacks, func(w *Window) {
 		if gesture := w.touchGestures.TickMomentum(); gesture != nil {

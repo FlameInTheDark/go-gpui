@@ -8,16 +8,16 @@
 //
 // Run it:
 //
-//	go run ./examples/tutorial
+//	go run./examples/tutorial
 //
 // Interactions:
 //
-//   - type into the input, press Enter to add a task
-//   - click a task to toggle it done, click the x to remove it
-//   - Tab / Shift+Tab moves keyboard focus between input and list
-//   - when the list has focus: Up/Down select, Space toggles, Delete removes
-//   - "Clear done" empties the finished tasks after a confirm prompt
-//   - closing the window with unfinished tasks asks for confirmation
+// - type into the input, press Enter to add a task
+// - click a task to toggle it done, click the x to remove it
+// - Tab / Shift+Tab moves keyboard focus between input and list
+// - when the list has focus: Up/Down select, Space toggles, Delete removes
+// - "Clear done" empties the finished tasks after a confirm prompt
+// - closing the window with unfinished tasks asks for confirmation
 package main
 
 import (

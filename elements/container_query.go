@@ -9,7 +9,7 @@ import (
 )
 
 // ContainerQuery is a container query element, in the spirit of CSS
-// container queries (upstream elements/container_query.rs): the element's
+// container queries: the element's
 // own size is determined solely by its style and the space offered by its
 // parent, and the render callback receives that size.
 //
@@ -19,10 +19,10 @@ import (
 // size.
 //
 //	container_query.New(func(size geometry.Size[geometry.Pixels], w *gpui.Window) gpui.Element {
-//	        if size.Width < geometry.Px(240) {
-//	                return elements.Div().Child(elements.Text("Narrow layout"))
-//	        }
-//	        return elements.Div().Child(elements.Text("Wide layout"))
+//	 if size.Width < geometry.Px(240) {
+//	 return elements.Div.Child(elements.Text("Narrow layout"))
+//	 }
+//	 return elements.Div.Child(elements.Text("Wide layout"))
 //	})
 type ContainerQuery struct {
 	render func(size geometry.Size[geometry.Pixels], w *gpui.Window) gpui.Element
@@ -33,12 +33,12 @@ type ContainerQuery struct {
 }
 
 // NewContainerQuery constructs a container query element with the given
-// render callback (upstream container_query()). The callback receives the
+// render callback (container_query). The callback receives the
 // size the element was assigned during layout and returns the contents to
 // display within it.
 func NewContainerQuery(render func(size geometry.Size[geometry.Pixels], w *gpui.Window) gpui.Element) *ContainerQuery {
 	cq := &ContainerQuery{render: render}
-	// Default style: fill the parent (upstream sets relative(1.) on both
+	// Default style: fill the parent (sets relative(1.) on both
 	// axes).
 	cq.style.W(geometry.LengthFromDefinite(geometry.RelativeDefinite(1)))
 	cq.style.H(geometry.LengthFromDefinite(geometry.RelativeDefinite(1)))
@@ -59,7 +59,7 @@ func (c *ContainerQuery) RequestLayout(w *gpui.Window) {
 }
 
 // Prepaint implements Element: builds the contents with the assigned size
-// and lays them out as a root at this element's bounds (upstream prepaint).
+// and lays them out as a root at this element's bounds (prepaint).
 func (c *ContainerQuery) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
 	if c.render == nil {
 		return
@@ -71,7 +71,7 @@ func (c *ContainerQuery) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometr
 	}
 	c.child = child
 	// Layout the child as a root within the definite assigned size, then
-	// prepaint it at this element's origin (upstream layout_as_root +
+	// prepaint it at this element's origin (layout_as_root +
 	// prepaint_at).
 	node := w.ComputeElementLayout(child, bounds.Size)
 	w.PrepaintElementAt(child, node, bounds.Origin)
@@ -84,9 +84,9 @@ func (c *ContainerQuery) Paint(w *gpui.Window) {
 	}
 }
 
-// Surface is a surface element (upstream elements/surface.rs): it paints a
-// platform surface — a hardware video frame — into the scene. Upstream
-// sources CoreVideo pixel buffers on macOS; this port accepts a decoded
+// Surface is a surface element: it paints a
+// platform surface - a hardware video frame - into the scene. Pixel buffers
+// arrive from the platform; this implementation accepts a decoded
 // image (the platform-agnostic equivalent) and paints it through the
 // image path with the same object-fit semantics.
 type Surface struct {
@@ -96,14 +96,14 @@ type Surface struct {
 	grayscale bool
 }
 
-// NewSurface creates a new surface element showing src (upstream
-// surface()).
+// NewSurface creates a new surface element showing src (
+// surface).
 func NewSurface(src image.Image) *Surface {
 	return &Surface{source: src, objectFit: style.ObjectFitContain}
 }
 
 // ObjectFit sets how the surface content is fitted into the element
-// bounds (upstream Surface::object_fit).
+// bounds (Surface.object_fit).
 func (s *Surface) ObjectFit(fit style.ObjectFit) *Surface {
 	s.objectFit = fit
 	return s
@@ -132,7 +132,7 @@ func (s *Surface) RequestLayout(w *gpui.Window) {
 func (s *Surface) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {}
 
 // Paint implements Element: fits the surface content into the bounds and
-// paints it (upstream paint via window.paint_surface).
+// paints it (paint via window.paint_surface).
 func (s *Surface) Paint(w *gpui.Window) {
 	if s.source == nil {
 		return

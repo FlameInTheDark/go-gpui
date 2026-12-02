@@ -66,7 +66,7 @@ type Atlas struct {
 }
 
 // AtlasMaxTexturesPerKind caps the pages per kind; beyond it the oldest
-// fully-stale pages are pruned (upstream evicts whole textures in the
+// fully-stale pages are pruned (evicts whole textures in the
 // renderers; etagere tiles cannot be freed individually). 8 pages bound
 // the worst-case atlas at 8MB mono + 32MB poly + 32MB subpixel CPU-side
 // (the GPU mirrors the same), instead of the 144MB the 16-page cap allowed
@@ -194,7 +194,7 @@ func (a *Atlas) GetOrInsert(key AtlasKey, build func() (TileContent, error)) (At
 	a.nextTile++
 	a.keys[key] = tile
 	a.lastUsed[key] = a.clock
-	// Whole-texture eviction (upstream prunes atlas textures in the
+	// Whole-texture eviction (prunes atlas textures in the
 	// renderers): once a kind exceeds the page cap, drop pages whose keys
 	// are all stale (unused for at least AtlasStaleAccesses accesses).
 	if len(a.textures[kind]) > AtlasMaxTexturesPerKind {
@@ -204,7 +204,7 @@ func (a *Atlas) GetOrInsert(key AtlasKey, build func() (TileContent, error)) (At
 }
 
 // Remove forgets a key (the tile's pixels leak inside its page until that
-// page is pruned; upstream etagere behaves the same and the renderers evict
+// page is pruned; the page behaves the same and the renderers evict
 // whole textures).
 func (a *Atlas) Remove(key AtlasKey) {
 	a.mu.Lock()
@@ -220,7 +220,7 @@ const AtlasStaleAccesses = 4096
 // PruneTextures drops pages of the given kind whose keys are all stale (no
 // use within the last AtlasStaleAccesses accesses), remaps the surviving
 // pages' indices and marks them fully dirty so GPU mirrors rebuild. It
-// returns the number of pages dropped (upstream eviction: the renderers
+// returns the number of pages dropped (eviction: the renderers
 // prune textures the recent scenes no longer reference).
 func (a *Atlas) PruneTextures(kind AtlasKind) int {
 	a.mu.Lock()
@@ -406,7 +406,7 @@ func (t *atlasTexture) blit(x, y, w, h int, pixels []uint8, mono bool) {
 	}
 }
 
-// SampleMono bilinearly samples a monochrome texture at (u, v) in [0,1].
+// SampleMono bilinearly samples a monochrome texture at (u, v) in [0, 1].
 func SampleMono(data []uint8, width, height int, u, v float32) float32 {
 	x := u*float32(width) - 0.5
 	y := v*float32(height) - 0.5
@@ -434,15 +434,46 @@ func SampleMono(data []uint8, width, height int, u, v float32) float32 {
 	return top*(1-fy) + bottom*fy
 }
 
-// SamplePoly bilinearly samples an RGBA texture.
+// SamplePoly bilinearly samples an RGBA texture spanning the whole page.
+// Sampling clamps to the page edges; prefer [SamplePolyTile] for atlas
+// tiles, which clamps to the tile instead.
 func SamplePoly(data []uint8, width, height int, u, v float32) (r, g, b, a float32) {
-	x := u*float32(width) - 0.5
-	y := v*float32(height) - 0.5
+	return samplePolyTile(data, width, height, 0, 0, width, height, u, v)
+}
+
+// SamplePolyTile bilinearly samples an RGBA texture within a tile rect
+// (tx, ty, tw, th in page pixels). The bilinear window clamps to the tile
+// (clamp-to-edge semantics): without it a sprite touching its tile edge
+// bleeds transparent or foreign pixels from neighboring atlas tiles into
+// the sample, so a tiny image (a 2x1 texture in a 1024x1024 page) painted
+// with translucent edges.
+func SamplePolyTile(data []uint8, width, height int, tx, ty, tw, th int, u, v float32) (r, g, b, a float32) {
+	return samplePolyTile(data, width, height, tx, ty, tw, th, u, v)
+}
+
+func samplePolyTile(data []uint8, width, height int, tx, ty, tw, th int, u, v float32) (r, g, b, a float32) {
+	// Work in page-pixel space: map u, v from the tile rect onto the page,
+	// then bilinear with the sample window clamped to the tile rect.
+	x := float32(tx) + u*float32(tw) - 0.5
+	y := float32(ty) + v*float32(th) - 0.5
 	x0 := int(floorf(x))
 	y0 := int(floorf(y))
 	fx := x - float32(x0)
 	fy := y - float32(y0)
 	sample := func(px, py int) (float32, float32, float32, float32) {
+		// Clamp-to-edge inside the tile rect (GL_CLAMP_TO_EDGE).
+		if px < tx {
+			px = tx
+		}
+		if py < ty {
+			py = ty
+		}
+		if px >= tx+tw {
+			px = tx + tw - 1
+		}
+		if py >= ty+th {
+			py = ty + th - 1
+		}
 		if px < 0 {
 			px = 0
 		}

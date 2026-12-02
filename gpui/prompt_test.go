@@ -76,8 +76,8 @@ func TestPromptEscapeAndEnter(t *testing.T) {
 	}
 }
 
-// TestPromptDeduplicatesIdenticalTopPrompt verifies the upstream
-// Option::None behavior: re-asking the same prompt on the top layer
+// TestPromptDeduplicatesIdenticalTopPrompt verifies the
+// Option.None behavior: re-asking the same prompt on the top layer
 // returns nil instead of stacking a duplicate.
 func TestPromptDeduplicatesIdenticalTopPrompt(t *testing.T) {
 	w := openInteractivityWindow(t, 400, 300, func(w *gpui.Window, cx *app.App) gpui.Element {

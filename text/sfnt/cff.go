@@ -263,7 +263,7 @@ func readDICTOperand(b []byte, pos int) (float64, int, error) {
 						frac += float64(half) * fracDiv
 						fracDiv /= 10
 					}
-				case half == 0xa: // .
+				case half == 0xa: //.
 					fracDiv = 0.1
 				case half == 0xb: // E
 				case half == 0xc: // E-

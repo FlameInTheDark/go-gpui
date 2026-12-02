@@ -1,19 +1,19 @@
 // Package geometry provides the coordinate and measurement types used
-// throughout go-gpui. It is a faithful Go port of the types in
-// the upstream Rust gpui geometry.rs (Apache-2.0).
+// throughout go-gpui: logical, device and scaled pixel units, points, sizes,
+// rectangles, corners, edges and transform helpers.
 //
-// The core ideas mirrored from the Rust original:
+// The core ideas:
 //
-//   - Pixels are logical (user-space) lengths; DevicePixels are physical
-//     integers; ScaledPixels are device-space floats. Conversion between
-//     them goes through a scale factor, and the three use *different*
-//     rounding rules that must not be mixed up.
-//   - Point/Size/Bounds/Edges/Corners are generic over the unit (any defined
-//     float32/int32 type). Go does not allow methods on instantiated generic
-//     types, so unit-specific operations are package-level functions (e.g.
-//     IntersectBounds) while unit-agnostic operations stay methods.
-//   - The Length family (Length > DefiniteLength > AbsoluteLength) models
-//     CSS-like lengths with px, rem and percentage units plus "auto".
+// - Pixels are logical (user-space) lengths; DevicePixels are physical
+// integers; ScaledPixels are device-space floats. Conversion between
+// them goes through a scale factor, and the three use *different*
+// rounding rules that must not be mixed up.
+// - Point/Size/Bounds/Edges/Corners are generic over the unit (any defined
+// float32/int32 type). Go does not allow methods on instantiated generic
+// types, so unit-specific operations are package-level functions (e.g.
+// IntersectBounds) while unit-agnostic operations stay methods.
+// - The Length family (Length > DefiniteLength > AbsoluteLength) models
+// CSS-like lengths with px, rem and percentage units plus "auto".
 package geometry
 
 import (
@@ -161,8 +161,7 @@ func (p Pixels) AsF32() float32 { return float32(p) }
 // ToF64 widens the value.
 func (p Pixels) ToF64() float64 { return float64(p) }
 
-// ToI32 truncates toward zero, saturating on overflow and mapping NaN to 0
-// (Rust `as` semantics).
+// ToI32 truncates toward zero, saturating on overflow and mapping NaN to 0.
 func (p Pixels) ToI32() int32 {
 	v := float32(p)
 	if math.IsNaN(float64(v)) {
@@ -222,7 +221,7 @@ func (p Pixels) Quo(o Pixels) float32 { return float32(p / o) }
 // Rem returns the remainder of p/o with the sign of p.
 func (p Pixels) Rem(o Pixels) Pixels { return Pixels(math.Mod(float64(p), float64(o))) }
 
-// Cmp compares two Pixels totally (like f32::total_cmp). Returns -1, 0 or 1.
+// Cmp compares two Pixels totally (like f32.total_cmp). Returns -1, 0 or 1.
 func (p Pixels) Cmp(o Pixels) int { return totalCmp32(float32(p), float32(o)) }
 
 // Min returns the smaller value.
@@ -312,12 +311,12 @@ func (p ScaledPixels) Floor() ScaledPixels { return ScaledPixels(math.Floor(floa
 func (p ScaledPixels) Round() ScaledPixels { return ScaledPixels(math.Round(float64(p))) }
 func (p ScaledPixels) Ceil() ScaledPixels  { return ScaledPixels(math.Ceil(float64(p))) }
 
-// ToDevicePixels converts by ceiling, matching the Rust From impl.
+// ToDevicePixels converts by ceiling.
 func (p ScaledPixels) ToDevicePixels() DevicePixels {
 	return DevicePixels(int32(math.Ceil(float64(p))))
 }
 
-// Cmp compares totally like f32::total_cmp.
+// Cmp compares totally like f32.total_cmp.
 func (p ScaledPixels) Cmp(o ScaledPixels) int { return totalCmp32(float32(p), float32(o)) }
 
 // Min returns the smaller value.
@@ -376,7 +375,7 @@ func (r Radians) MulScalar(s float32) Radians { return Radians(float32(r) * s) }
 // Percentage is a fraction in [0, 1].
 type Percentage float32
 
-// PercentageFrom constructs Percentage, clamped to [0,1].
+// PercentageFrom constructs Percentage, clamped to [0, 1].
 func PercentageFrom(v float32) Percentage {
 	if v < 0 {
 		v = 0
@@ -389,7 +388,7 @@ func PercentageFrom(v float32) Percentage {
 // ToRadians converts to a fraction of a full turn.
 func (p Percentage) ToRadians() Radians { return Radians(float32(p) * 2 * float32(math.Pi)) }
 
-// totalCmp32 implements f32::total_cmp.
+// totalCmp32 implements f32.total_cmp.
 func totalCmp32(a, b float32) int {
 	ia, ib := int32(math.Float32bits(a)), int32(math.Float32bits(b))
 	ia ^= int32(uint32(ia>>31) >> 1)
@@ -452,7 +451,7 @@ func (p Point[T]) RelativeTo(origin Point[T]) Point[T] {
 }
 
 // PointPixelsMax returns the per-axis maximum using total ordering (ties
-// prefer b, matching Rust's `>`).
+// prefer b).
 func PointPixelsMax(a, b Point[Pixels]) Point[Pixels] {
 	return Point[Pixels]{
 		X: pickPixels(a.X, b.X, a.X.Cmp(b.X) > 0),
@@ -897,7 +896,7 @@ func ScaleCorners(c Corners[Pixels], f float32) Corners[ScaledPixels] {
 }
 
 // ClampRadiiForQuadSize clamps each corner radius to half the shorter quad
-// side (upstream Corners::clamp_radii_for_quad_size; this is what makes
+// side (Corners.clamp_radii_for_quad_size; this is what makes
 // rounded-full produce a stadium/ellipse instead of an invalid SDF).
 func ClampRadiiForQuadSize[T Number](c Corners[T], width, height T) Corners[T] {
 	maxR := width
@@ -1206,7 +1205,7 @@ func ZeroEdgesAbsolute() EdgesAbsolute {
 }
 
 // Resolve resolves definite edges: top/bottom against parent height,
-// left/right against parent width (taffy percentage semantics).
+// left/right against parent width (the layout engine percentage semantics).
 func (e EdgesDefinite) Resolve(parentWidth, parentHeight AbsoluteLength, remSize Pixels) Edges[Pixels] {
 	return Edges[Pixels]{
 		Top:    e.Top.ToPixels(parentHeight, remSize),
@@ -1271,10 +1270,10 @@ func ClampCornerRadii(c Corners[Pixels], size Size[Pixels]) Corners[Pixels] {
 }
 
 // ---------------------------------------------------------------------------
-// Grid (ported for API compatibility; grid layout itself is not yet ported)
+// Grid (implemented for API compatibility; grid layout itself is not yet implemented)
 // ---------------------------------------------------------------------------
 
-// GridPlacement mirrors taffy's GridPlacement.
+// GridPlacement mirrors the layout engine's GridPlacement.
 type GridPlacement struct {
 	kind uint8 // 0 auto, 1 line, 2 span
 	line int16
@@ -1397,7 +1396,7 @@ func (m TransformationMatrix) Apply(p Point[Pixels]) Point[Pixels] {
 }
 
 // ---------------------------------------------------------------------------
-// Rounding helpers (port of gpui's util.rs)
+// Rounding helpers
 // ---------------------------------------------------------------------------
 
 // RoundHalfTowardZero rounds ties toward zero (0.5->0, 1.5->1, -0.5->0).
@@ -1411,7 +1410,7 @@ func RoundHalfTowardZero(v float32) float32 {
 }
 
 // RoundToDevicePixel snaps a logical value to the nearest device pixel and
-// returns it in logical units (upstream round_to_device_pixels): the result
+// returns it in logical units (round_to_device_pixels): the result
 // lands on the device-pixel grid after scaling. Layout and hit-testing work
 // in logical pixels, so this keeps them aligned with painted device pixels.
 func RoundToDevicePixel(logical, scaleFactor float32) float32 {

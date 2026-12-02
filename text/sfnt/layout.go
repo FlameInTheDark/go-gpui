@@ -5,7 +5,7 @@ import (
 )
 
 // LayoutTable is a parsed GSUB or GPOS table. Lookup application is
-// script-aware like upstream shapers: each script's default langsys indexes
+// script-aware like script shapers: each script's default langsys indexes
 // the feature records that apply to it (FeatureLookupsScript). A global
 // tag-keyed view (FeatureLookups) remains as the fallback for fonts whose
 // ScriptList does not cover the requested script.
@@ -211,7 +211,7 @@ func (t *LayoutTable) LookupByIndex(i uint16) (Lookup, bool) {
 	return Lookup{}, false
 }
 
-// CoverageIndexAt evaluates a coverage table at data[off:] for one glyph,
+// CoverageIndexAt evaluates a coverage table at data[off: ] for one glyph,
 // returning the coverage index (OpenType coverage table, both formats).
 func CoverageIndexAt(data []byte, off int, gid uint16) (int, bool) {
 	if off+4 > len(data) {
@@ -264,7 +264,7 @@ func CoverageIndexAt(data []byte, off int, gid uint16) (int, bool) {
 	return 0, false
 }
 
-// CoverageContainsAt reports whether the coverage table at data[off:] covers
+// CoverageContainsAt reports whether the coverage table at data[off: ] covers
 // the glyph.
 func CoverageContainsAt(data []byte, off int, gid uint16) bool {
 	_, ok := CoverageIndexAt(data, off, gid)
@@ -320,7 +320,7 @@ func parseScriptList(t *LayoutTable, off int) {
 }
 
 // FeatureLookupsScript returns the lookup indices of one feature for a
-// script's default langsys (upstream feature selection semantics). Falls
+// script's default langsys (feature selection semantics). Falls
 // back to the DFLT script, then to the global feature view for fonts
 // without script coverage.
 func (t *LayoutTable) FeatureLookupsScript(tag, script string) []uint16 {

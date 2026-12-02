@@ -20,7 +20,7 @@ import (
 const DragThreshold = 2.0
 
 // InteractiveState is the persistent per-element interaction state
-// (upstream InteractiveElementState).
+// (InteractiveElementState).
 type interactiveState struct {
 	focusHandle      gpui.FocusHandle
 	clicked          bool
@@ -29,18 +29,29 @@ type interactiveState struct {
 	pendingMouseDown *platform.MouseDownEvent
 	scrollOffset     geometry.Point[geometry.Pixels]
 	// ongoingScroll locks touch pans to their dominant axis while
-	// restrict_scroll_to_axis is set (upstream div scroll state).
+	// restrict_scroll_to_axis is set (div scroll state).
 	ongoingScroll gestures.OngoingScroll
 
-	// Tooltip state machine (upstream element_state.active_tooltip).
+	// Tooltip state machine (element_state.active_tooltip).
 	tooltipPhase       int8 // tooltipNone / tooltipWaiting / tooltipVisible
 	tooltipShowAtMS    int64
 	tooltipPos         geometry.Point[geometry.Pixels]
 	tooltipTimerActive bool
+
+	// Hover/active color transition (style.Transition; see
+	// elements/transition.go): the resolved target colors, the snapshot
+	// taken when they changed, the last painted (interpolated) colors
+	// and the animation clock.
+	transSig     transColors
+	transFrom    transColors
+	transApplied transColors
+	transStartMS int64
+	transActive  bool
+	transHasSig  bool
 }
 
-// Tooltip phases (upstream ActiveTooltip: None / WaitingForShow / Visible;
-// the port collapses WaitingForHide into a direct hide).
+// Tooltip phases (ActiveTooltip: None / WaitingForShow / Visible;
+// this implementation collapses WaitingForHide into a direct hide).
 const (
 	tooltipNone    int8 = 0
 	tooltipWaiting int8 = 1
@@ -48,12 +59,16 @@ const (
 )
 
 // DefaultTooltipShowDelay is the hover delay before a tooltip appears
-// (upstream DEFAULT_TOOLTIP_SHOW_DELAY).
+// (DEFAULT_TOOLTIP_SHOW_DELAY).
 const DefaultTooltipShowDelay = 500
 
 // Div is the container element with interactivity.
 type Div struct {
+	// st always points at style. Keeping the refinement inline saves one
+	// heap object per div; a gallery frame creates thousands of them, and
+	// nearly every one is styled.
 	st       *style.StyleRefinement
+	style    style.StyleRefinement
 	children []gpui.Element
 	id       gpui.ElementId
 
@@ -65,6 +80,10 @@ type Div struct {
 	// listeners
 	onClick     func(ev gpui.ClickEvent, w *gpui.Window)
 	onMouseDown func(ev platform.MouseDownEvent, w *gpui.Window)
+	// onAnyMouseDown/onAnyMouseUp fire for every press/release in the
+	// window, wherever the pointer is (on_any_mouse_down/up).
+	onAnyMouseDown func(ev platform.MouseDownEvent, w *gpui.Window)
+	onAnyMouseUp   func(ev platform.MouseUpEvent, w *gpui.Window)
 	// onMouseDownCapture is the capture-phase press handler: it runs
 	// before every bubble listener (innermost first), so overlay controls
 	// (dock resize grips, scrollbar tracks) layered over interactive
@@ -79,25 +98,25 @@ type Div struct {
 	onDrag             func(ev gpui.DragEvent, w *gpui.Window)
 	onHover            func(hovered bool, w *gpui.Window)
 	// onMouseDownOut fires during the capture phase when a press lands
-	// outside this element (upstream on_mouse_down_out).
+	// outside this element (on_mouse_down_out).
 	onMouseDownOut func(ev platform.MouseDownEvent, w *gpui.Window)
-	// Gesture listeners (upstream gestures / interactive.rs).
+	// Gesture listeners (gestures /).
 	onPinch       func(ev platform.PinchEvent, w *gpui.Window)
 	onLongPress   func(ev platform.LongPressEvent, w *gpui.Window)
 	onTouchDrag   func(ev platform.TouchDragEvent, w *gpui.Window)
 	onBackGesture func(ev platform.BackGestureEvent, w *gpui.Window)
-	// onFileDrop receives external drag-and-drop file events (upstream
+	// onFileDrop receives external drag-and-drop file events (
 	// on_drop for FileDropEvent / platform FileDropEvent).
 	onFileDrop func(ev platform.FileDropEvent, w *gpui.Window)
 
-	// Drag and drop (upstream drag_listener / drop_listeners).
+	// Drag and drop (drag_listener / drop_listeners).
 	dragStart     func(w *gpui.Window) *gpui.DragState
 	onDragStarted func(d *gpui.DragState, w *gpui.Window)
 	onDrop        func(payload any, w *gpui.Window)
 	dropType      string
 	dragOverStyle *style.StyleRefinement
 
-	// Tooltip (upstream tooltip_builder + tooltip_show_delay).
+	// Tooltip (tooltip_builder + tooltip_show_delay).
 	tooltipText        string
 	tooltipBuilder     func(w *gpui.Window) gpui.Element
 	tooltipShowDelayMS int64
@@ -109,26 +128,57 @@ type Div struct {
 	// zero means one is minted from element state.
 	focusHandle gpui.FocusHandle
 	// scrollHandle mirrors this div's scroll offset externally (TrackScroll;
-	// upstream ScrollHandle::new + track_scroll).
+	// via TrackScroll).
 	scrollHandle *ScrollHandle
-	// a11y records this div in the accessibility tree (upstream
-	// accesskit node for interactive elements).
+	// a11y records this div in the accessibility tree (
+	// the accessibility layer node for interactive elements).
 	a11yRole   gpui.AccessibilityRole
 	a11yLabel  string
 	a11yValue  string
 	keyContext string
 	group      string
 
+	// Conditional styles (group_hover/group_active/
+	// group_drag_over, disabled, in_focus, focus_visible).
+	groupHoverStyle    *style.StyleRefinement
+	groupActiveStyle   *style.StyleRefinement
+	groupDragOverStyle *style.StyleRefinement
+	groupHoverName     string
+	groupActiveName    string
+	groupDragOverName  string
+	disabledStyle      *style.StyleRefinement
+	inFocusStyle       *style.StyleRefinement
+	focusVisibleStyle  *style.StyleRefinement
+	disabled           bool
+	tabStopDisabled    bool
+	tabIndex           int
+	tabIndexSet        bool
+	tabGroup           string
+	a11y               a11yAttrs
+
+	// prepaint callbacks (on_prepaint / on_children_prepainted).
+	onPrepaint           func(w *gpui.Window)
+	onChildrenPrepainted func(bounds []geometry.Bounds[geometry.Pixels], w *gpui.Window)
+
+	// actionRegs are typed action listeners registered during paint
+	// (Interactivity.action_listeners). DivOnAction fills them.
+	actionRegs []func(fh gpui.FocusHandle, w *gpui.Window)
+	// a11yActions are assistive-technology action handlers bound to this
+	// div's accessibility node.
+	a11yActions []a11yActionReg
+
 	// currentHitbox carries prepaint state to paint.
 	currentHitbox gpui.Hitbox
 	// scrollableHitbox marks the frame's hitbox as belonging to a scroll
-	// container (upstream scroll_offset.is_some()).
+	// container (scroll_offset.is_some).
 	scrollableHitbox gpui.Hitbox
 }
 
 // NewDiv creates a div.
 func NewDiv() *Div {
-	return &Div{st: style.NewStyleRefinement()}
+	d := &Div{}
+	d.st = &d.style
+	return d
 }
 
 // StyleRef returns the refinement (for generated forwarders).
@@ -142,6 +192,11 @@ func (d *Div) ID(id gpui.ElementId) *Div {
 
 // Child appends a child element.
 func (d *Div) Child(e gpui.Element) *Div {
+	if d.children == nil {
+		// Most divs hold a handful of children; starting at nil made the
+		// first append allocate a one-element slice and grow from there.
+		d.children = make([]gpui.Element, 0, 3)
+	}
 	d.children = append(d.children, e)
 	return d
 }
@@ -176,6 +231,16 @@ func (d *Div) FocusStyle(f func(s *style.StyleRefinement)) *Div {
 	return d
 }
 
+// Transition sets the state-change color transition (
+// Style.transition): while the pointer hovers or presses this element, the
+// hover/active colors (per t.Properties: background, border, text)
+// interpolate from the previously painted colors over t.DurationMS with
+// t.Easing instead of snapping.
+func (d *Div) Transition(t style.Transition) *Div {
+	d.st.SetTransition(t)
+	return d
+}
+
 // OnClick registers a click handler (requires an ID).
 func (d *Div) OnClick(f func(ev gpui.ClickEvent, w *gpui.Window)) *Div {
 	d.onClick = f
@@ -198,8 +263,8 @@ func (d *Div) OnMouseDownCapture(f func(ev platform.MouseDownEvent, w *gpui.Wind
 
 // OnRightDown registers a right-button (secondary) press handler, the
 // conventional trigger for context menus. The handler receives the press
-// when it happens inside this element (upstream on_mouse_down with
-// MouseButton::Right / context-menu behavior).
+// when it happens inside this element (on_mouse_down with
+// MouseButton.Right / context-menu behavior).
 func (d *Div) OnRightDown(f func(ev platform.MouseDownEvent, w *gpui.Window)) *Div {
 	d.onRightDown = f
 	return d
@@ -208,6 +273,21 @@ func (d *Div) OnRightDown(f func(ev platform.MouseDownEvent, w *gpui.Window)) *D
 // OnMouseUp registers a mouse-up handler.
 func (d *Div) OnMouseUp(f func(ev platform.MouseUpEvent, w *gpui.Window)) *Div {
 	d.onMouseUp = f
+	return d
+}
+
+// OnAnyMouseDown registers a handler for every mouse press in the window,
+// including presses outside this element (on_any_mouse_down; used to
+// dismiss menus and popovers).
+func (d *Div) OnAnyMouseDown(f func(ev platform.MouseDownEvent, w *gpui.Window)) *Div {
+	d.onAnyMouseDown = f
+	return d
+}
+
+// OnAnyMouseUp registers a handler for every mouse release in the window
+// (on_any_mouse_up).
+func (d *Div) OnAnyMouseUp(f func(ev platform.MouseUpEvent, w *gpui.Window)) *Div {
+	d.onAnyMouseUp = f
 	return d
 }
 
@@ -223,23 +303,23 @@ func (d *Div) OnScroll(f func(ev platform.ScrollEvent, w *gpui.Window)) *Div {
 	return d
 }
 
-// OnPinch registers a trackpad-pinch handler (upstream
-// StatefulInteractiveElement::on_pinch).
+// OnPinch registers a trackpad-pinch handler (
+// StatefulInteractiveElement.on_pinch).
 func (d *Div) OnPinch(f func(ev platform.PinchEvent, w *gpui.Window)) *Div {
 	d.onPinch = f
 	return d
 }
 
-// OnLongPress registers a long-press handler for touch input (upstream
-// StatefulInteractiveElement::on_long_press). Claiming the Started phase
+// OnLongPress registers a long-press handler for touch input (
+// StatefulInteractiveElement.on_long_press). Claiming the Started phase
 // (PreventDefault) routes the whole gesture to this element.
 func (d *Div) OnLongPress(f func(ev platform.LongPressEvent, w *gpui.Window)) *Div {
 	d.onLongPress = f
 	return d
 }
 
-// OnTouchDrag registers a direct touch-drag handler (upstream
-// StatefulInteractiveElement::on_touch_drag). Claiming the Started phase
+// OnTouchDrag registers a direct touch-drag handler (
+// StatefulInteractiveElement.on_touch_drag). Claiming the Started phase
 // (PreventDefault) routes the whole gesture to this element.
 func (d *Div) OnTouchDrag(f func(ev platform.TouchDragEvent, w *gpui.Window)) *Div {
 	d.onTouchDrag = f
@@ -247,8 +327,8 @@ func (d *Div) OnTouchDrag(f func(ev platform.TouchDragEvent, w *gpui.Window)) *D
 }
 
 // OnBackGesture registers a back-navigation gesture handler, such as the
-// iOS swipe from the leading screen edge (upstream
-// StatefulInteractiveElement::on_back_gesture). The innermost element
+// iOS swipe from the leading screen edge (
+// StatefulInteractiveElement.on_back_gesture). The innermost element
 // under the gesture's start position claims the whole gesture; every phase
 // is delivered at the start position.
 func (d *Div) OnBackGesture(f func(ev platform.BackGestureEvent, w *gpui.Window)) *Div {
@@ -256,7 +336,7 @@ func (d *Div) OnBackGesture(f func(ev platform.BackGestureEvent, w *gpui.Window)
 	return d
 }
 
-// OnFileDrop registers an external drag-and-drop handler (upstream
+// OnFileDrop registers an external drag-and-drop handler (
 // file-drop dispatch): the platform reports hovered file paths through
 // Entered/Pending phases and the final list on Submit.
 func (d *Div) OnFileDrop(f func(ev platform.FileDropEvent, w *gpui.Window)) *Div {
@@ -276,26 +356,26 @@ func (d *Div) OnDrag(f func(ev gpui.DragEvent, w *gpui.Window)) *Div {
 	return d
 }
 
-// OnHover registers a hover start/end callback (upstream
-// StatefulInteractiveElement::on_hover): the bool is true when the hover
+// OnHover registers a hover start/end callback (
+// StatefulInteractiveElement.on_hover): the bool is true when the hover
 // begins and false when it ends. Transitions caused by layout changes under
 // a stationary mouse also invoke the callback. Hover is suppressed while a
-// drag is in flight and after keyboard input (upstream hover suppression).
+// drag is in flight and after keyboard input (hover suppression).
 func (d *Div) OnHover(f func(hovered bool, w *gpui.Window)) *Div {
 	d.onHover = f
 	return d
 }
 
 // OnMouseDownOut registers a handler that fires during the capture phase
-// when a mouse-down of any button lands OUTSIDE this element (upstream
-// InteractiveElement::on_mouse_down_out). Typical use: dismiss popovers.
+// when a mouse-down of any button lands OUTSIDE this element (
+// InteractiveElement.on_mouse_down_out). Typical use: dismiss popovers.
 func (d *Div) OnMouseDownOut(f func(ev platform.MouseDownEvent, w *gpui.Window)) *Div {
 	d.onMouseDownOut = f
 	return d
 }
 
-// Drag registers this element as a drag-and-drop source (upstream
-// StatefulInteractiveElement::on_drag): once a left press moves beyond
+// Drag registers this element as a drag-and-drop source (
+// StatefulInteractiveElement.on_drag): once a left press moves beyond
 // DragThreshold, start builds the DragState (typed Payload plus an optional
 // drag View). The window keeps the state while the gesture lasts and paints
 // the view under the cursor; drop targets receive the payload on release.
@@ -311,11 +391,11 @@ func (d *Div) OnDragStarted(f func(d *gpui.DragState, w *gpui.Window)) *Div {
 	return d
 }
 
-// OnDragStart registers a payload-only drag source (upstream on_drag with a
+// OnDragStart registers a payload-only drag source (on_drag with a
 // bare value): once a left press moves past DragThreshold, f runs and its
 // return value becomes the drag Payload. The feedback view under the cursor
-// is a small chip showing the payload's string form (upstream renders the
-// caller's view; this port substitutes the chip when no View is given).
+// is a small chip showing the payload's string form (renders the
+// caller's view; this implementation substitutes the chip when no View is given).
 // Overwrites an earlier Drag builder; the gesture plumbing (threshold,
 // OnDrop, DragOverStyle) is shared.
 func (d *Div) OnDragStart(f func(w *gpui.Window) any) *Div {
@@ -331,7 +411,7 @@ func (d *Div) OnDragStart(f func(w *gpui.Window) any) *Div {
 }
 
 // OnDrop registers this element as a drop target accepting any payload
-// (upstream on_drop with a TypeId match against the active drag). The
+// (on_drop with a TypeId match against the active drag). The
 // handler runs on mouse-up while a compatible drag hovers the element; the
 // drag is consumed before the call.
 func (d *Div) OnDrop(f func(payload any, w *gpui.Window)) *Div {
@@ -339,8 +419,8 @@ func (d *Div) OnDrop(f func(payload any, w *gpui.Window)) *Div {
 	return d
 }
 
-// OnDropType is OnDrop restricted to payloads whose Type() matches typ
-// (upstream drop listeners keyed by the dragged value's TypeId).
+// OnDropType is OnDrop restricted to payloads whose Type matches typ
+// (drop listeners keyed by the dragged value's TypeId).
 func (d *Div) OnDropType(typ string, f func(payload any, w *gpui.Window)) *Div {
 	d.onDrop = f
 	d.dropType = typ
@@ -348,7 +428,7 @@ func (d *Div) OnDropType(typ string, f func(payload any, w *gpui.Window)) *Div {
 }
 
 // DragOverStyle registers a style applied while a compatible drag hovers
-// this element (upstream drag_over styles): the check is the element's
+// this element (drag_over styles): the check is the element's
 // hit-test containing the cursor plus a matching drag payload type.
 func (d *Div) DragOverStyle(f func(s *style.StyleRefinement)) *Div {
 	r := style.NewStyleRefinement()
@@ -358,29 +438,29 @@ func (d *Div) DragOverStyle(f func(s *style.StyleRefinement)) *Div {
 }
 
 // Tooltip shows a default text tooltip near the cursor after the show delay
-// (upstream StatefulInteractiveElement::tooltip; the view is
+// (StatefulInteractiveElement.tooltip; the view is
 // elements.NewTooltip). The tooltip hides when the mouse leaves the element.
 func (d *Div) Tooltip(text string) *Div {
 	d.tooltipText = text
 	return d
 }
 
-// TooltipBuilder builds a custom tooltip view when shown (upstream
-// tooltip(fn() AnyView)); it takes precedence over Tooltip.
+// TooltipBuilder builds a custom tooltip view when shown (
+// tooltip(fn AnyView)); it takes precedence over Tooltip.
 func (d *Div) TooltipBuilder(f func(w *gpui.Window) gpui.Element) *Div {
 	d.tooltipBuilder = f
 	return d
 }
 
 // TooltipShowDelay overrides the hover delay before the tooltip shows, in
-// milliseconds (upstream tooltip_show_delay; default DefaultTooltipShowDelay).
+// milliseconds (tooltip_show_delay; default DefaultTooltipShowDelay).
 func (d *Div) TooltipShowDelay(ms int64) *Div {
 	d.tooltipShowDelayMS = ms
 	return d
 }
 
 // Cursor sets the mouse cursor shown while the pointer hovers this element
-// (upstream Styled::mouse_cursor / div().cursor_style). The window resolves
+// (Styled.mouse_cursor / div.cursor_style). The window resolves
 // the hovered request each frame and applies it through the platform.
 func (d *Div) Cursor(c style.MouseCursor) *Div {
 	cs := c.ToCursorStyle()
@@ -388,8 +468,8 @@ func (d *Div) Cursor(c style.MouseCursor) *Div {
 	return d
 }
 
-// TrackFocus marks the div focusable with the given handle (upstream
-// Stateful::track_focus): the handle is shared with the application, so
+// TrackFocus marks the div focusable with the given handle (
+// Stateful.track_focus): the handle is shared with the application, so
 // w.Focus(handle) focuses this element and its key listeners fire.
 func (d *Div) TrackFocus(handle gpui.FocusHandle) *Div {
 	d.focusable = true
@@ -411,8 +491,8 @@ func (d *Div) KeyContext(ctx string) *Div {
 	return d
 }
 
-// TrackScroll attaches a ScrollHandle to this scrollable div (upstream
-// Interactivity::track_scroll): every prepaint mirrors the live offset,
+// TrackScroll attaches a ScrollHandle to this scrollable div (
+// Interactivity.track_scroll): every prepaint mirrors the live offset,
 // content size and viewport into the handle, and the handle's pending
 // requests (SetTop / Autoscroll) apply before clamping.
 func (d *Div) TrackScroll(h *ScrollHandle) *Div {
@@ -421,7 +501,7 @@ func (d *Div) TrackScroll(h *ScrollHandle) *Div {
 }
 
 // A11y records this div in the accessibility tree with an explicit role
-// and label (upstream accesskit node). Interactive divs without an
+// and label (the accessibility layer node). Interactive divs without an
 // explicit role default to button.
 func (d *Div) A11y(role gpui.AccessibilityRole, label string) *Div {
 	d.a11yRole = role
@@ -435,17 +515,394 @@ func (d *Div) A11yValue(value string) *Div {
 	return d
 }
 
-// openA11y registers the div's accessibility node during paint and
-// returns the closer; children painted in between nest under the node
-// (upstream accesskit parenting).
-func (d *Div) openA11y(w *gpui.Window, state *interactiveState) func() {
+// a11yAttrs holds the extended ARIA attributes (the accessibility layer setters).
+type a11yAttrs struct {
+	id, description, keyshortcuts, placeholder   string
+	activeDescendant, live, orientation          string
+	hidden, modal, liveAtomic                    bool
+	selected, expanded, toggled                  *bool
+	numeric, numericMin, numericMax, numericStep *float64
+	level, positionInSet, sizeOfSet              *int
+	rowIndex, rowCount, columnIndex, columnCount *int
+}
+
+// Role sets the accessibility role without a label (
+// InteractiveElement.role).
+func (d *Div) Role(role gpui.AccessibilityRole) *Div {
+	d.a11yRole = role
+	return d
+}
+
+// DivOnAction registers a typed action listener scoped to the div (
+// Interactivity.on_action). The listener fires on the bubble phase while the
+// focus path is inside the div; a div without a focus handle registers a
+// global listener. Go methods cannot take type parameters, so this is a
+// package-level helper:
+//
+//	elements.DivOnAction(div, func(a MyAction, w *gpui.Window) {... })
+func DivOnAction[A any](d *Div, handler func(a A, w *gpui.Window)) *Div {
+	d.actionRegs = append(d.actionRegs, func(fh gpui.FocusHandle, w *gpui.Window) {
+		gpui.OnActionScoped(w, fh, func(a A, phase gpui.DispatchPhase, w *gpui.Window) {
+			if phase == gpui.BubblePhase {
+				handler(a, w)
+			}
+		})
+	})
+	return d
+}
+
+// DivOnActionCapture is DivOnAction for the capture phase: it fires before
+// bubble listeners, outermost ancestor first (Interactivity: :
+// capture_action).
+func DivOnActionCapture[A any](d *Div, handler func(a A, w *gpui.Window)) *Div {
+	d.actionRegs = append(d.actionRegs, func(fh gpui.FocusHandle, w *gpui.Window) {
+		gpui.OnActionScoped(w, fh, func(a A, phase gpui.DispatchPhase, w *gpui.Window) {
+			if phase == gpui.CapturePhase {
+				handler(a, w)
+			}
+		})
+	})
+	return d
+}
+
+// DivOnActionWhen is DivOnAction gated on condition (
+// on_action_when).
+func DivOnActionWhen[A any](d *Div, condition bool, handler func(a A, w *gpui.Window)) *Div {
+	if !condition {
+		return d
+	}
+	return DivOnAction(d, handler)
+}
+
+// a11yActionReg is one assistive-technology action binding.
+type a11yActionReg struct {
+	action   gpui.AccessibilityAction
+	listener func(data any, w *gpui.Window)
+}
+
+// OnA11yAction registers a listener for an assistive-technology action on
+// this div's accessibility node.
+// A screen reader reaches it through Window.PerformA11yAction.
+func (d *Div) OnA11yAction(action gpui.AccessibilityAction, listener func(data any, w *gpui.Window)) *Div {
+	d.a11yActions = append(d.a11yActions, a11yActionReg{action: action, listener: listener})
+	return d
+}
+
+// OnPrepaint registers a callback run at the end of this div's prepaint
+// (on_prepaint).
+func (d *Div) OnPrepaint(f func(w *gpui.Window)) *Div {
+	d.onPrepaint = f
+	return d
+}
+
+// OnChildrenPrepainted registers a callback receiving the prepainted bounds of
+// this div's direct children (on_children_prepainted). It runs after
+// the children have been prepared for this frame, so callers can record their
+// geometry for hit testing or scrolling.
+func (d *Div) OnChildrenPrepainted(f func(bounds []geometry.Bounds[geometry.Pixels], w *gpui.Window)) *Div {
+	d.onChildrenPrepainted = f
+	return d
+}
+
+// AccessibilityID sets the node's accessibility id.
+func (d *Div) AccessibilityID(id string) *Div {
+	d.a11y.id = id
+	return d
+}
+
+// AriaLabel sets the accessible name (aria_label).
+func (d *Div) AriaLabel(label string) *Div {
+	d.a11yLabel = label
+	return d
+}
+
+// AriaDescription sets the accessible description.
+func (d *Div) AriaDescription(description string) *Div {
+	d.a11y.description = description
+	return d
+}
+
+// AriaKeyshortcuts lists the element's keyboard shortcuts.
+func (d *Div) AriaKeyshortcuts(keys string) *Div {
+	d.a11y.keyshortcuts = keys
+	return d
+}
+
+// AriaHidden hides the node from assistive technology.
+func (d *Div) AriaHidden(hidden bool) *Div {
+	d.a11y.hidden = hidden
+	return d
+}
+
+// AriaActiveDescendant sets the active descendant's accessibility id.
+func (d *Div) AriaActiveDescendant(id string) *Div {
+	d.a11y.activeDescendant = id
+	return d
+}
+
+// AriaSelected sets the selected state.
+func (d *Div) AriaSelected(selected bool) *Div {
+	v := selected
+	d.a11y.selected = &v
+	return d
+}
+
+// AriaExpanded sets the expanded state.
+func (d *Div) AriaExpanded(expanded bool) *Div {
+	v := expanded
+	d.a11y.expanded = &v
+	return d
+}
+
+// AriaToggled sets the pressed/toggled state.
+func (d *Div) AriaToggled(toggled bool) *Div {
+	v := toggled
+	d.a11y.toggled = &v
+	return d
+}
+
+// AriaDisabled sets the disabled state (kept in sync with Disabled).
+func (d *Div) AriaDisabled(disabled bool) *Div {
+	d.disabled = disabled
+	return d
+}
+
+// AriaNumericValue sets the current numeric value.
+func (d *Div) AriaNumericValue(value float64) *Div {
+	v := value
+	d.a11y.numeric = &v
+	return d
+}
+
+// AriaValue sets the textual value (alias of A11yValue).
+func (d *Div) AriaValue(value string) *Div {
+	d.a11yValue = value
+	return d
+}
+
+// AriaPlaceholder sets the input placeholder.
+func (d *Div) AriaPlaceholder(placeholder string) *Div {
+	d.a11y.placeholder = placeholder
+	return d
+}
+
+// AriaMinNumericValue sets the minimum numeric value.
+func (d *Div) AriaMinNumericValue(value float64) *Div {
+	v := value
+	d.a11y.numericMin = &v
+	return d
+}
+
+// AriaMaxNumericValue sets the maximum numeric value.
+func (d *Div) AriaMaxNumericValue(value float64) *Div {
+	v := value
+	d.a11y.numericMax = &v
+	return d
+}
+
+// AriaNumericValueStep sets the numeric step.
+func (d *Div) AriaNumericValueStep(step float64) *Div {
+	v := step
+	d.a11y.numericStep = &v
+	return d
+}
+
+// AriaOrientation sets the element orientation ("horizontal"/"vertical").
+func (d *Div) AriaOrientation(orientation string) *Div {
+	d.a11y.orientation = orientation
+	return d
+}
+
+// AriaLevel sets the heading/tree level.
+func (d *Div) AriaLevel(level int) *Div {
+	v := level
+	d.a11y.level = &v
+	return d
+}
+
+// AriaPositionInSet sets the position within a set.
+func (d *Div) AriaPositionInSet(position int) *Div {
+	v := position
+	d.a11y.positionInSet = &v
+	return d
+}
+
+// AriaSizeOfSet sets the size of the containing set.
+func (d *Div) AriaSizeOfSet(size int) *Div {
+	v := size
+	d.a11y.sizeOfSet = &v
+	return d
+}
+
+// AriaRowIndex sets the grid row index.
+func (d *Div) AriaRowIndex(index int) *Div {
+	v := index
+	d.a11y.rowIndex = &v
+	return d
+}
+
+// AriaRowCount sets the grid row count.
+func (d *Div) AriaRowCount(count int) *Div {
+	v := count
+	d.a11y.rowCount = &v
+	return d
+}
+
+// AriaColumnIndex sets the grid column index.
+func (d *Div) AriaColumnIndex(index int) *Div {
+	v := index
+	d.a11y.columnIndex = &v
+	return d
+}
+
+// AriaColumnCount sets the grid column count.
+func (d *Div) AriaColumnCount(count int) *Div {
+	v := count
+	d.a11y.columnCount = &v
+	return d
+}
+
+// AriaModal marks the element as a modal dialog.
+func (d *Div) AriaModal(modal bool) *Div {
+	d.a11y.modal = modal
+	return d
+}
+
+// AriaLive sets the live-region politeness ("off"/"polite"/"assertive").
+func (d *Div) AriaLive(live string) *Div {
+	d.a11y.live = live
+	return d
+}
+
+// AriaLiveAtomic marks live-region updates as atomic.
+func (d *Div) AriaLiveAtomic(atomic bool) *Div {
+	d.a11y.liveAtomic = atomic
+	return d
+}
+
+// Disabled disables the element: pointer/keyboard activation is suppressed
+// and the disabled style applies (InteractiveElement.disabled).
+func (d *Div) Disabled(disabled bool) *Div {
+	d.disabled = disabled
+	return d
+}
+
+// IsDisabled reports whether the element is disabled.
+func (d *Div) IsDisabled() bool { return d.disabled }
+
+// DisabledStyle registers the style applied while disabled.
+func (d *Div) DisabledStyle(f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.disabledStyle = r
+	return d
+}
+
+// GroupHoverStyle registers the style applied while any element of the group
+// is hovered (group_hover_style).
+func (d *Div) GroupHoverStyle(group string, f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.groupHoverName = group
+	d.groupHoverStyle = r
+	return d
+}
+
+// GroupHover registers the style for a group named by an ancestor Group.
+func (d *Div) GroupHover(group string, f func(s *style.StyleRefinement)) *Div {
+	d.groupHoverName = group
+	d.groupHoverStyle = style.NewStyleRefinement()
+	f(d.groupHoverStyle)
+	return d
+}
+
+// GroupActiveStyle registers the style applied while any element of the group
+// is pressed (group_active_style).
+func (d *Div) GroupActiveStyle(group string, f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.groupActiveName = group
+	d.groupActiveStyle = r
+	return d
+}
+
+// GroupActive is the pressed counterpart of GroupHover.
+func (d *Div) GroupActive(group string, f func(s *style.StyleRefinement)) *Div {
+	d.groupActiveName = group
+	d.groupActiveStyle = style.NewStyleRefinement()
+	f(d.groupActiveStyle)
+	return d
+}
+
+// GroupDragOverStyle registers the style applied while a compatible drag
+// hovers any element of the group.
+func (d *Div) GroupDragOverStyle(group string, f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.groupDragOverName = group
+	d.groupDragOverStyle = r
+	return d
+}
+
+// GroupDragOver is the drag-over counterpart of GroupHover.
+func (d *Div) GroupDragOver(group string, f func(s *style.StyleRefinement)) *Div {
+	d.groupDragOverName = group
+	d.groupDragOverStyle = style.NewStyleRefinement()
+	f(d.groupDragOverStyle)
+	return d
+}
+
+// InFocusStyle registers the style applied while focus is inside this
+// element (in_focus_style).
+func (d *Div) InFocusStyle(f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.inFocusStyle = r
+	return d
+}
+
+// FocusVisibleStyle registers the style applied while focus is visible
+// (keyboard-driven) inside this element.
+func (d *Div) FocusVisibleStyle(f func(s *style.StyleRefinement)) *Div {
+	r := style.NewStyleRefinement()
+	f(r)
+	d.focusVisibleStyle = r
+	return d
+}
+
+// TabStop controls whether the element joins the tab order (
+// tab_stop; default true for focusable elements).
+func (d *Div) TabStop(stop bool) *Div {
+	d.tabStopDisabled = !stop
+	return d
+}
+
+// TabIndex sets the tab order index (tab_index).
+func (d *Div) TabIndex(index int) *Div {
+	d.tabIndex = index
+	d.tabIndexSet = true
+	return d
+}
+
+// TabGroup scopes the tab stop to a named group (tab_group).
+func (d *Div) TabGroup(group string) *Div {
+	d.tabGroup = group
+	return d
+}
+
+// openA11y registers the div's accessibility node during paint and returns
+// its index (-1 when nothing was recorded); children painted in between nest
+// under the node (the accessibility layer parenting). The caller closes the node
+// with PopA11yParent: returning a closer closure allocated one object per
+// accessible div per frame.
+func (d *Div) openA11y(w *gpui.Window, state *interactiveState) int {
 	role := d.a11yRole
 	label := d.a11yLabel
 	if role == gpui.AccessibilityUnknown {
-		// Interactive divs default to button (upstream accesskit
+		// Interactive divs default to button (the accessibility layer
 		// role inference).
 		if d.onClick == nil {
-			return func() {} // nothing to record
+			return -1 // nothing to record
 		}
 		role = gpui.AccessibilityButton
 		if label == "" {
@@ -454,19 +911,42 @@ func (d *Div) openA11y(w *gpui.Window, state *interactiveState) func() {
 	}
 	idx := len(w.NextA11yNodes())
 	node := gpui.AccessibilityNode{
-		Role:   role,
-		Label:  label,
-		Value:  d.a11yValue,
-		Bounds: w.ElementBounds(d),
+		Role:             role,
+		Label:            label,
+		Value:            d.a11yValue,
+		Description:      d.a11y.description,
+		Keyshortcuts:     d.a11y.keyshortcuts,
+		Placeholder:      d.a11y.placeholder,
+		AccessibilityID:  d.a11y.id,
+		ActiveDescendant: d.a11y.activeDescendant,
+		Bounds:           w.ElementBounds(d),
+		Disabled:         d.disabled,
+		Hidden:           d.a11y.hidden,
+		Modal:            d.a11y.modal,
+		Live:             d.a11y.live,
+		LiveAtomic:       d.a11y.liveAtomic,
+		Orientation:      d.a11y.orientation,
+		Selected:         d.a11y.selected,
+		Expanded:         d.a11y.expanded,
+		Toggled:          d.a11y.toggled,
+		NumericValue:     d.a11y.numeric,
+		MinNumericValue:  d.a11y.numericMin,
+		MaxNumericValue:  d.a11y.numericMax,
+		NumericValueStep: d.a11y.numericStep,
+		Level:            d.a11y.level,
+		PositionInSet:    d.a11y.positionInSet,
+		SizeOfSet:        d.a11y.sizeOfSet,
+		RowIndex:         d.a11y.rowIndex,
+		RowCount:         d.a11y.rowCount,
+		ColumnIndex:      d.a11y.columnIndex,
+		ColumnCount:      d.a11y.columnCount,
 	}
 	if state.focusHandle.IsValid() && w.Focused() == state.focusHandle {
 		node.Focused = true
 	}
 	w.AppendA11yNode(node)
 	w.PushA11yParent(idx)
-	return func() {
-		w.PopA11yParent(idx)
-	}
+	return idx
 }
 
 // Group assigns an interaction group.
@@ -483,7 +963,7 @@ func (d *Div) RequestLayout(w *gpui.Window) {
 	st := style.DefaultStyle()
 	st.Refine(d.st)
 	// Push this div's text refinement (font size, white-space, family…)
-	// so descendant Text elements shape with it — upstream div text
+	// so descendant Text elements shape with it — div text
 	// styles apply to the whole subtree.
 	if d.st != nil && d.st.Text != nil {
 		w.WithTextStyle(d.st.Text, func() {
@@ -509,7 +989,30 @@ func (d *Div) computeStyle(w *gpui.Window, state *interactiveState, hitbox *gpui
 	if d.activeStyle != nil && state.clicked {
 		s.Refine(d.activeStyle)
 	}
-	// Drag-over: applied while a compatible drag hovers the element (upstream
+	if d.disabled {
+		if d.disabledStyle != nil {
+			s.Refine(d.disabledStyle)
+		}
+	}
+	if d.inFocusStyle != nil && state.focusHandle.IsValid() && w.ContainsFocused(state.focusHandle) {
+		s.Refine(d.inFocusStyle)
+	}
+	if d.focusVisibleStyle != nil && w.IsFocusVisible(state.focusHandle) {
+		s.Refine(d.focusVisibleStyle)
+	}
+	// Group states resolve through the frame's hit-test chain (
+	// group_hover/active/drag_over).
+	if d.groupHoverStyle != nil && w.GroupHovered(d.groupHoverName) {
+		s.Refine(d.groupHoverStyle)
+	}
+	if d.groupActiveStyle != nil && w.GroupActive(d.groupActiveName) {
+		s.Refine(d.groupActiveStyle)
+	}
+	if d.groupDragOverStyle != nil && w.GroupDragOver(d.groupDragOverName) &&
+		d.dropCompatible(w.ActiveDrag()) {
+		s.Refine(d.groupDragOverStyle)
+	}
+	// Drag-over: applied while a compatible drag hovers the element (
 	// drag_over styles resolved during paint).
 	if d.dragOverStyle != nil && hitbox != nil && hitbox.IsHovered(w) &&
 		d.dropCompatible(w.ActiveDrag()) {
@@ -519,7 +1022,7 @@ func (d *Div) computeStyle(w *gpui.Window, state *interactiveState, hitbox *gpui
 }
 
 // dropCompatible reports whether the active drag may target this element:
-// the payload type matches dropType when one was registered (upstream
+// the payload type matches dropType when one was registered (
 // TypeId equality between the drag and the drop listener).
 func (d *Div) dropCompatible(drag *gpui.DragState) bool {
 	return drag != nil && (d.dropType == "" || drag.Type() == d.dropType)
@@ -544,9 +1047,9 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		}
 
 		// Children are laid out by the window walk (Div.RequestLayout built
-		// the layout tree); this port stores no content size here.
+		// the layout tree); this implementation stores no content size here.
 
-		// Insert hitbox when interactive (upstream should_insert_hitbox:
+		// Insert hitbox when interactive (should_insert_hitbox:
 		// scroll containers get a hitbox even without listeners). The
 		// hitbox carries the element's stable id key so pointer captures
 		// survive structural re-renders (see Hitbox.Key).
@@ -558,14 +1061,14 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 			d.currentHitbox = w.InsertKeyedHitbox(bounds, behavior, d.id.HitboxKey())
 		}
 
-		// Clamp the scroll offset to the content extent (upstream
+		// Clamp the scroll offset to the content extent (
 		// clamps scroll_offset to [-scroll_max, 0] in prepaint).
 		if d.isScrollContainer() {
 			scrollSize := w.ElementScrollSize(d)
 			maxX := scrollSize.Width - bounds.Size.Width
 			maxY := scrollSize.Height - bounds.Size.Height
-			// ScrollHandle requests apply before clamping (upstream
-			// request_scroll_to / autoscroll timing).
+			// ScrollHandle requests apply before clamping
+			// (autoscroll timing).
 			if d.scrollHandle != nil {
 				pending, follow, pendingLeft := d.scrollHandle.peek()
 				if follow {
@@ -598,11 +1101,11 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		scrollOffset = state.scrollOffset
 	})
 	// Prepainted children get their bounds from the walk in Window.Draw,
-	// translated by this element's scroll offset (upstream
+	// translated by this element's scroll offset (
 	// with_element_offset(scroll_offset)) and scoped by this element's key
-	// context (upstream with_key_context). Overflow containers scope their
+	// context (with_key_context). Overflow containers scope their
 	// children's prepaint with the content mask too: hitboxes inherit the
-	// mask at insert time (upstream Hitbox::content_mask), so children
+	// mask at insert time (Hitbox.content_mask), so children
 	// clipped by a scroll container must not catch input outside the
 	// visible viewport.
 	w.WithElementOffset(scrollOffset, func() {
@@ -625,18 +1128,30 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 					childBounds.Origin.Y += padding.Top
 					childBounds.Size.Width -= padding.Left + padding.Right
 					childBounds.Size.Height -= padding.Top + padding.Bottom
-					w.WithContentMask(geometry.IntersectBounds(w.ContentMask(), childBounds), childPrepaint)
+					w.WithContentMask(geometry.IntersectBounds(w.ContentMask(), childBounds), func() {
+						w.WithGroup(d.group, childPrepaint)
+					})
 					return
 				}
-				childPrepaint()
+				w.WithGroup(d.group, childPrepaint)
 			})
 		})
 	})
+	if d.onPrepaint != nil {
+		d.onPrepaint(w)
+	}
+	if d.onChildrenPrepainted != nil && len(d.children) > 0 {
+		bounds := make([]geometry.Bounds[geometry.Pixels], len(d.children))
+		for i, child := range d.children {
+			bounds[i] = w.ElementBounds(child)
+		}
+		d.onChildrenPrepainted(bounds, w)
+	}
 }
 
 // withChildTextStyle runs f with this div's text refinement active so
 // descendant Text elements shape consistently across layout, prepaint and
-// paint (upstream Interactivity::text_style refines the style for children).
+// paint (Interactivity.text_style refines the style for children).
 func (d *Div) withChildTextStyle(w *gpui.Window, f func()) {
 	if d.st != nil && d.st.Text != nil {
 		w.WithTextStyle(d.st.Text, f)
@@ -651,11 +1166,11 @@ func (d *Div) needsHitbox() bool {
 		d.onDrag != nil || d.hoverStyle != nil || d.activeStyle != nil || d.occluding ||
 		d.onHover != nil || d.onMouseDownOut != nil || d.dragStart != nil ||
 		d.onDrop != nil || d.dragOverStyle != nil ||
-		d.tooltipText != "" || d.tooltipBuilder != nil ||
+		d.tooltipText != "" || d.tooltipBuilder != nil || d.focusable ||
 		(d.st != nil && d.st.MouseCursor != nil)
 }
 
-// isScrollContainer reports whether the element's own style scrolls (upstream
+// isScrollContainer reports whether the element's own style scrolls (
 // base_style.overflow == Scroll on either axis).
 func (d *Div) isScrollContainer() bool {
 	if d.st == nil || d.st.Overflow == nil {
@@ -678,6 +1193,10 @@ func (d *Div) paintInner(w *gpui.Window) {
 	}, func(state *interactiveState) {
 		hitbox := d.currentHitbox
 		st := d.computeStyle(w, state, &hitbox)
+		// State-change color transition (style.Transition): animates
+		// hover/active colors and yields the interpolated text color
+		// for the children while the text channel animates.
+		textOverride := d.applyTransition(w, state, &st)
 
 		if st.Visibility == style.VisibilityHidden {
 			return
@@ -685,15 +1204,30 @@ func (d *Div) paintInner(w *gpui.Window) {
 
 		rem := w.RemSize()
 
-		// Accessibility node (upstream accesskit recording during
+		// Accessibility node (the accessibility layer recording during
 		// paint): opens BEFORE the children paint so child nodes
 		// nest under it, closes after.
-		closeA11y := d.openA11y(w, state)
-		defer closeA11y()
+		// Opened before the children so they nest under it; closed at the
+		// end of this callback (no early returns below, and a defer here
+		// would allocate a defer record on every div).
+		a11yIdx := d.openA11y(w, state)
+		if a11yIdx >= 0 && len(d.a11yActions) > 0 {
+			for _, reg := range d.a11yActions {
+				w.OnA11yAction(a11yIdx, reg.action, reg.listener)
+			}
+		}
 
 		// Box paint (shadows -> background -> children -> inset shadows).
 		bounds := w.ElementBounds(d)
 		if st.Display != style.DisplayNone {
+			restoreOpacity := func() {}
+			if st.Opacity != nil && *st.Opacity < 1 {
+				o := *st.Opacity
+				if o < 0 {
+					o = 0
+				}
+				restoreOpacity = w.PushElementOpacity(o)
+			}
 			w.PaintStyle(st, bounds, func() {
 				// Padding + clip for children.
 				padding := st.Padding.Resolve(geometry.AbsoluteLength{}, geometry.AbsoluteLength{}, rem)
@@ -712,16 +1246,54 @@ func (d *Div) paintInner(w *gpui.Window) {
 						X: state.scrollOffset.X,
 						Y: state.scrollOffset.Y,
 					}, func() {
+						if textOverride != nil {
+							// Transitioned text color wins over the
+							// div's own text refinement.
+							w.WithTextStyle(&style.TextStyleRefinement{Color: textOverride}, func() {
+								d.paintChildren(w)
+							})
+							return
+						}
 						d.paintChildren(w)
 					})
 				})
 			})
+			restoreOpacity()
+		}
+
+		// Action listeners are frame-scoped registrations (
+		// DispatchTree.action_listeners): register them even when the div
+		// has no hitbox, since keyboard invocations do not need one.
+		if !d.disabled {
+			for _, reg := range d.actionRegs {
+				reg(state.focusHandle, w)
+			}
+			// "Any" pointer listeners are global (
+			// on_any_mouse_down/up): they fire wherever the press lands,
+			// so register them even when this element has no hitbox.
+			if d.onAnyMouseDown != nil {
+				w.OnMouseEvent("global-down", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
+					if phase == gpui.BubblePhase {
+						d.onAnyMouseDown(ev.(platform.MouseDownEvent), w)
+					}
+				})
+			}
+			if d.onAnyMouseUp != nil {
+				w.OnMouseEvent("global-up", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
+					if phase == gpui.BubblePhase {
+						d.onAnyMouseUp(ev.(platform.MouseUpEvent), w)
+					}
+				})
+			}
 		}
 
 		// Listeners + tooltip state evaluation (paint phase).
-		if hitbox.ID != 0 {
+		if hitbox.ID != 0 && !d.disabled {
 			d.paintTooltipState(w, state, hitbox)
 			d.paintListeners(w, state, hitbox, st)
+		}
+		if a11yIdx >= 0 {
+			w.PopA11yParent(a11yIdx)
 		}
 	})
 }
@@ -730,6 +1302,18 @@ func (d *Div) paintInner(w *gpui.Window) {
 func elementNodeOf(e gpui.Element) {}
 
 func (d *Div) paintChildren(w *gpui.Window) {
+	if d.tabGroup != "" {
+		// Children of a tab group have their own tab-order space, positioned
+		// by the group's index (tab_group + with_tab_group).
+		w.WithTabGroup(d.tabGroupPosition(), func() {
+			d.withChildTextStyle(w, func() {
+				for _, child := range d.children {
+					w.PaintElement(child)
+				}
+			})
+		})
+		return
+	}
 	d.withChildTextStyle(w, func() {
 		for _, child := range d.children {
 			w.PaintElement(child)
@@ -737,27 +1321,33 @@ func (d *Div) paintChildren(w *gpui.Window) {
 	})
 }
 
+// tabGroupPosition is the tab index that positions this group among its
+// siblings (tab_group defaults the index to 0).
+func (d *Div) tabGroupPosition() int {
+	if d.tabIndexSet {
+		return d.tabIndex
+	}
+	return 0
+}
+
 func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpui.Hitbox, st style.Style) {
 	// Listeners run between frames where the element path is empty, so
 	// every state mutation persists through the element's captured id
-	// (upstream holds an Rc into the state instead). This keeps clicks and
+	// (holds an Rc into the state instead). This keeps clicks and
 	// drags working across redraws triggered by other input listeners.
 	gid := w.CurrentElementID()
-	persist := func(use func(s *interactiveState)) {
-		gpui.UpdateElementStateAt(w, gid, func() interactiveState { return interactiveState{} }, use)
-	}
-	// Cursor style (upstream paint_mouse_listeners: hovered elements with a
+	// Cursor style (paint_mouse_listeners: hovered elements with a
 	// mouse_cursor register a frame cursor request; the window applies the
 	// topmost hovered request after the frame).
 	if st.MouseCursor != nil && hitbox.IsHovered(w) {
 		w.SetCursorStyle(*st.MouseCursor, hitbox)
 	}
-	// Hover transitions (upstream paint_hover_listener: move + exit listeners
+	// Hover transitions (paint_hover_listener: move + exit listeners
 	// update the persisted hover state and fire the callback on change).
 	if d.onHover != nil {
 		updateHover := func(isHovered bool) {
 			changed := false
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				if s.hovered != isHovered {
 					s.hovered = isHovered
 					changed = true
@@ -767,8 +1357,8 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				d.onHover(isHovered, w)
 			}
 		}
-		// Layout changes under a stationary mouse also transition (upstream
-		// defers the check to after the frame; this port evaluates it at
+		// Layout changes under a stationary mouse also transition (
+		// defers the check to after the frame; this implementation evaluates it at
 		// paint, firing once per actual transition because the state
 		// persists per element id).
 		updateHover(hitbox.IsHovered(w) && !w.HasActiveDrag())
@@ -778,14 +1368,14 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 		})
 		// The pointer can leave without a final move; "exit" also matches
-		// moves that left the hitbox (upstream clears on MouseExited).
+		// moves that left the hitbox (clears on MouseExited).
 		w.OnMouseEvent("exit", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
 			if phase == gpui.BubblePhase {
 				updateHover(false)
 			}
 		})
 	}
-	// Mouse down outside (upstream on_mouse_down_out: capture-phase handler
+	// Mouse down outside (on_mouse_down_out: capture-phase handler
 	// for presses of any button landing outside this element's hitbox).
 	if d.onMouseDownOut != nil {
 		w.OnMouseEvent("down-out", platform.ButtonLeft, hitbox, true, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
@@ -795,7 +1385,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 		})
 	}
 	// Drag source: record the pending press and start the gesture once the
-	// pointer moves past DragThreshold (upstream drag_listener handling in
+	// pointer moves past DragThreshold (drag_listener handling in
 	// paint_mouse_listeners).
 	if d.dragStart != nil {
 		w.OnMouseEvent("down", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
@@ -803,7 +1393,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				return
 			}
 			e := ev.(platform.MouseDownEvent)
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				s.pendingMouseDown = &e
 				s.clicked = false
 			})
@@ -816,7 +1406,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			var drag *gpui.DragState
 			var grab geometry.Point[geometry.Pixels]
 			var origin geometry.Point[geometry.Pixels]
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				if s.pendingMouseDown == nil || w.HasActiveDrag() {
 					return
 				}
@@ -836,7 +1426,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 					drag.View = d.defaultDragVisual(w, drag.Content)
 				}
 				if drag.View != nil {
-					// The pointer offset inside the drag view (upstream
+					// The pointer offset inside the drag view (
 					// cursor_offset: event.position - hitbox.origin).
 					b := w.ElementBounds(d)
 					drag.CursorOffset = geometry.PointPixels(
@@ -852,7 +1442,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 		})
 	}
 	// Drop target: deliver the payload on release over a compatible hover
-	// (upstream drop_listeners run on MouseUp bubble when the hitbox is
+	// (drop_listeners run on MouseUp bubble when the hitbox is
 	// hovered and the drag's value type matches).
 	if d.onDrop != nil {
 		w.OnMouseEvent("up", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
@@ -868,7 +1458,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			w.StopPropagation()
 		})
 	}
-	// Tooltip state (upstream register_tooltip_mouse_handlers: show after the
+	// Tooltip state (register_tooltip_mouse_handlers: show after the
 	// delay, cancel when the pointer leaves, clear on press/scroll).
 	if d.tooltipText != "" || d.tooltipBuilder != nil {
 		delay := d.tooltipShowDelayMS
@@ -892,7 +1482,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 			e := ev.(platform.MouseMoveEvent)
 			// listenerMatches gated this listener on the hitbox being hovered.
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				if s.tooltipPhase == tooltipNone {
 					s.tooltipPhase = tooltipWaiting
 					s.tooltipShowAtMS = w.NowMilliseconds() + delay
@@ -902,10 +1492,10 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			})
 		})
 		// Leaving the element hides the tooltip with the small hysteresis the
-		// hit-test provides (upstream hides when the hitbox stops hovering).
+		// hit-test provides (hides when the hitbox stops hovering).
 		w.OnMouseEvent("exit", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
 			if phase == gpui.BubblePhase {
-				persist(func(s *interactiveState) {
+				persistDivState(w, gid, func(s *interactiveState) {
 					if s.tooltipPhase != tooltipNone {
 						s.tooltipPhase = tooltipNone
 						w.Refresh()
@@ -913,10 +1503,10 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				})
 			}
 		})
-		// Any press or scroll clears the tooltip (upstream clears unless the
-		// tooltip itself is hovered; this port's tooltips are not hoverable).
+		// Any press or scroll clears the tooltip (clears unless the
+		// tooltip itself is hovered; this implementation's tooltips are not hoverable).
 		clearTooltip := func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				if s.tooltipPhase != tooltipNone {
 					s.tooltipPhase = tooltipNone
 					w.Refresh()
@@ -946,7 +1536,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				d.onMouseDown(e, w)
 			}
 			if d.onClick != nil {
-				persist(func(s *interactiveState) {
+				persistDivState(w, gid, func(s *interactiveState) {
 					s.pendingMouseDown = &e
 					s.clicked = true
 				})
@@ -979,24 +1569,31 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 		})
 	}
-	// Mouse up: complete the click.
+	// Mouse up, capture phase: clear the pressed state whether or not the
+	// release lands inside this element. Capture guarantees the state clears
+	// even when a nested handled click stops propagation; the bubble listener
+	// below completes the actual click.
 	if d.onClick != nil {
-		w.OnMouseEvent("up", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
-			e := ev.(platform.MouseUpEvent)
-			if phase == gpui.CapturePhase {
-				// Capture: verify the pending press is still inside. The
-				// hitbox is from the frame that registered the listener,
-				// so test geometry (stable) rather than per-frame ids.
-				persist(func(s *interactiveState) {
-					if s.pendingMouseDown != nil && !geometry.BoundsContains(hitbox.Bounds, w.MousePosition()) {
-						s.pendingMouseDown = nil
-					}
-					s.clicked = false
-				})
+		w.OnMouseEvent("up", platform.ButtonLeft, hitbox, true, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
+			if phase != gpui.CapturePhase {
 				return
 			}
+			persistDivState(w, gid, func(s *interactiveState) {
+				if s.pendingMouseDown != nil && !geometry.BoundsContains(hitbox.Bounds, w.MousePosition()) {
+					s.pendingMouseDown = nil
+				}
+				s.clicked = false
+			})
+		})
+		// Bubble phase: complete the click if the press is still inside.
+		w.OnMouseEvent("up", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
+			if phase != gpui.BubblePhase {
+				return
+			}
+			e := ev.(platform.MouseUpEvent)
 			var pending *platform.MouseDownEvent
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
+				s.clicked = false
 				if s.pendingMouseDown != nil {
 					pending = s.pendingMouseDown
 					s.pendingMouseDown = nil
@@ -1030,7 +1627,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 			e := ev.(platform.MouseMoveEvent)
 			var drag *gpui.DragEvent
-			persist(func(s *interactiveState) {
+			persistDivState(w, gid, func(s *interactiveState) {
 				if pending := s.pendingMouseDown; pending != nil {
 					dx := e.Position.X.AsF32() - pending.Position.X.AsF32()
 					dy := e.Position.Y.AsF32() - pending.Position.Y.AsF32()
@@ -1050,10 +1647,10 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 		})
 	}
-	// Scroll: custom listeners run first (upstream on_scroll; handlers may
+	// Scroll: custom listeners run first (on_scroll; handlers may
 	// stop propagation themselves). The default offset-translating handler
-	// is registered only for scroll containers (upstream
-	// paint_scroll_listener, gated on scroll_offset.is_some()).
+	// is registered only for scroll containers (
+	// paint_scroll_listener, gated on scroll_offset.is_some).
 	if d.onScroll != nil {
 		w.OnMouseEvent("scroll", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
 			if phase != gpui.BubblePhase {
@@ -1066,9 +1663,9 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 		})
 	} else if d.isScrollContainer() && d.scrollableHitbox.ID == hitbox.ID {
 		// Default scroll behavior: translate the offset, clamp to the
-		// content extent; propagation continues (upstream does not stop
+		// content extent; propagation continues (does not stop
 		// it here, so outer containers can scroll remaining distance).
-		// The offset persists via the captured element path (upstream
+		// The offset persists via the captured element path (
 		// holds an Rc into the element state).
 		gid := w.CurrentElementID()
 		restrictAxis := st.RestrictScrollToAxis
@@ -1080,7 +1677,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				return
 			}
 			e := ev.(platform.ScrollEvent)
-			delta := w.ZoomedScrollDelta(e.Delta.PixelDelta(geometry.Px(20)))
+			delta := e.Delta.PixelDelta(geometry.Px(20))
 			// Shift+vertical-wheel pans horizontally (the standard wheel
 			// behavior on platforms that do not deliver native X deltas,
 			// like Windows).
@@ -1088,8 +1685,8 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				delta = geometry.Point[geometry.Pixels]{X: delta.Y, Y: geometry.Px(0)}
 			}
 			// Lock touch pans to their dominant axis while
-			// restrict_scroll_to_axis is set (upstream
-			// OngoingScroll::filter in paint_scroll_listener).
+			// restrict_scroll_to_axis is set (
+			// OngoingScroll.filter in paint_scroll_listener).
 			if restrictAxis && e.Delta.Precise() {
 				gpui.UpdateElementStateAt(w, gid, func() interactiveState { return interactiveState{} }, func(s *interactiveState) {
 					s.ongoingScroll.Filter(&delta.X, &delta.Y, e.TouchPhase)
@@ -1129,7 +1726,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			})
 		})
 	}
-	// Gesture listeners (upstream on_pinch / on_long_press /
+	// Gesture listeners (on_pinch / on_long_press /
 	// on_touch_drag / on_back_gesture).
 	if d.onPinch != nil {
 		w.OnMouseEvent("pinch", platform.ButtonLeft, hitbox, false, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
@@ -1177,9 +1774,9 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			}
 		})
 	}
-	// Keyboard-invoked click (upstream records pending_keyboard_down on
+	// Keyboard-invoked click (records pending_keyboard_down on
 	// enter/space key-down and completes the ClickEvent on key-up while
-	// focus did not move; this port synthesizes the click on key-down).
+	// focus did not move; this implementation synthesizes the click on key-down).
 	if d.onClick != nil && d.focusable && state.focusHandle.IsValid() {
 		fh := state.focusHandle
 		w.OnKeyEventFocused("down", fh, d.keyContext, func(ev any, phase gpui.DispatchPhase, w *gpui.Window) {
@@ -1218,7 +1815,13 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 			w.Focus(state.focusHandle)
 		})
 		w.SetFocusHandle(state.focusHandle)
-		w.InsertTabStop(state.focusHandle, 0)
+		if !d.tabStopDisabled {
+			index := 0
+			if d.tabIndexSet {
+				index = d.tabIndex
+			}
+			w.InsertTabStop(state.focusHandle, index)
+		}
 	}
 }
 
@@ -1235,7 +1838,7 @@ var _ = gc.Red()
 func ButtonID(name string) gpui.ElementId { return gpui.NameElementId("btn-" + name) }
 
 // paintTooltipState advances the tooltip state machine at paint time and
-// schedules the overlay for this frame (upstream register_tooltip_mouse_
+// schedules the overlay for this frame (register_tooltip_mouse_
 // handlers plus the window's prepaint check: the tooltip shows once the
 // hover delay elapsed and hides when the mouse left the source bounds or
 // the source stopped rendering under the pointer).
@@ -1251,7 +1854,7 @@ func (d *Div) paintTooltipState(w *gpui.Window, state *interactiveState, hitbox 
 	}
 	if state.tooltipPhase == tooltipVisible {
 		// Stationary-mouse case: hide when the source no longer sits under
-		// the pointer (upstream check_is_hovered_during_prepaint tests the
+		// the pointer (check_is_hovered_during_prepaint tests the
 		// source bounds; keyboard modality suppresses hover).
 		if w.LastInputWasKeyboard() || !hitbox.IsHovered(w) {
 			state.tooltipPhase = tooltipNone
@@ -1266,7 +1869,7 @@ func (d *Div) paintTooltipState(w *gpui.Window, state *interactiveState, hitbox 
 	}
 }
 
-// buildTooltip constructs the tooltip view (upstream tooltip_builder; the
+// buildTooltip constructs the tooltip view (tooltip_builder; the
 // default builds a labeled tooltip surface).
 func (d *Div) buildTooltip(w *gpui.Window) gpui.Element {
 	if d.tooltipBuilder != nil {
@@ -1276,8 +1879,8 @@ func (d *Div) buildTooltip(w *gpui.Window) gpui.Element {
 }
 
 // defaultDragVisual is the fallback surface painted under the cursor when
-// the DragState carries no view (upstream drag callers usually render a
-// snapshot; this port paints a small labeled chip).
+// the DragState carries no view (drag callers usually render a
+// snapshot; this implementation paints a small labeled chip).
 func (d *Div) defaultDragVisual(w *gpui.Window, content string) gpui.Element {
 	colors := w.DefaultColors()
 	return NewDiv().
@@ -1289,4 +1892,12 @@ func (d *Div) defaultDragVisual(w *gpui.Window, content string) gpui.Element {
 		Py_1().
 		TextColor(colors.Text.Hsla()).
 		Child(NewText(content))
+}
+
+// persistDivState updates a div's persisted interactive state outside the
+// element walk (see paintListeners). A plain function rather than a closure
+// over the window and id: the old per-div closure allocated once per
+// painted div per frame.
+func persistDivState(w *gpui.Window, gid gpui.GlobalElementId, use func(s *interactiveState)) {
+	gpui.UpdateElementStateAt(w, gid, func() interactiveState { return interactiveState{} }, use)
 }

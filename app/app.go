@@ -46,8 +46,8 @@ type subscriber struct {
 	callback func(*App) bool // false = unsubscribe
 }
 
-// subscriberSet mirrors gpui's SubscriberSet: keys to insertion-ordered
-// callback lists, with pending activation and re-entrant retain.
+// subscriberSet maps keys to insertion-ordered callback lists, with pending
+// activation and re-entrant retain.
 type subscriberSet[K comparable] struct {
 	byKey   map[K][]*subscriber
 	nextID  int
@@ -249,7 +249,7 @@ func (a *App) newEntity(build func(id EntityID)) EntityID {
 
 // withEntity leases an entity and runs f with its value WITHOUT wrapping in
 // an update (no nested flush). Used by observer/subscription callbacks,
-// mirroring how Rust's retain invokes handlers inside flush_effects.
+// invoking handlers inside flush_effects.
 func (a *App) withEntity(id EntityID, f func(any)) {
 	v := a.entities.lease(id)
 	if v == nil {
@@ -358,9 +358,8 @@ func (a *App) finishUpdate() {
 	}
 }
 
-// flushEffects is a faithful port of App::flush_effects: strict FIFO with
-// release processing at the top of every iteration; test mode draws dirty
-// windows before parking.
+// flushEffects runs effects strictly FIFO, processing releases at the top of
+// every iteration; test mode draws dirty windows before parking.
 func (a *App) flushEffects() {
 	for {
 		a.releaseDroppedEntities()
@@ -578,10 +577,10 @@ func (a *App) Shutdown() {
 // ---------------------------------------------------------------------------
 
 // mainDispatcher holds the platform's DispatchOnMainThread hook, installed
-// once by the application layer (upstream: results of background loads are
+// once by the application layer (results of background loads are
 // published via DispatchOnMainThread so cache writes and repaints happen on
 // the main thread).
-var mainDispatcher atomic.Value // func(func())
+var mainDispatcher atomic.Value // func(func)
 
 // SetMainThreadDispatcher installs the platform main-thread dispatch hook,
 // e.g. app.SetMainThreadDispatcher(p.DispatchOnMainThread). Call it once at

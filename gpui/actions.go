@@ -6,11 +6,11 @@ import (
 	"github.com/FlameInTheDark/go-gpui/platform"
 )
 
-// This file ports upstream's action pipeline: keystrokes flow through the
+// This file implements the action pipeline: keystrokes flow through the
 // window keymap (bindings + key contexts) and dispatch the highest-precedence
 // matching action (window.dispatch_keystroke / bindings_for_action).
 
-// SetKeymap installs the window's keymap (upstream App-level key bindings
+// SetKeymap installs the window's keymap (App-level key bindings
 // apply to every window; per-window keymaps are also supported). Each window
 // has its own keymap; a nil keymap disables binding dispatch. The keymap is
 // consulted at input time, so it may be replaced or edited at any point
@@ -20,7 +20,7 @@ func (w *Window) SetKeymap(k *keymap.Keymap) { w.keymap = k }
 // KeymapOf returns the window keymap, or nil if none was installed.
 func (w *Window) KeymapOf() *keymap.Keymap { return w.keymap }
 
-// WithKeyContext pushes the key context ctx for the duration of f (upstream
+// WithKeyContext pushes the key context ctx for the duration of f (
 // window.with_key_context). Call it during prepaint. Contexts pushed during
 // prepaint become the dispatch context stack for the next input events, and
 // bindings with a context predicate are matched against that stack. ctx uses
@@ -42,8 +42,8 @@ func (w *Window) WithKeyContext(ctx string, f func()) {
 	f()
 }
 
-// dispatchKeystroke runs the binding pipeline for a keystroke (upstream
-// Window::dispatch_keystroke). Returns the matched action, if any.
+// dispatchKeystroke runs the binding pipeline for a keystroke (
+// Window.dispatch_keystroke). Returns the matched action, if any.
 func (w *Window) dispatchKeystroke(ks keymap.Keystroke) (matched action.Action, pending bool) {
 	if w.keymap == nil || ks.IsModifierKey() {
 		return nil, false
@@ -94,7 +94,7 @@ func (w *Window) HighestPrecedenceBindingForAction(actName string) (keymap.Bindi
 }
 
 // IsActionAvailable reports whether any [OnAction] listener was registered for
-// the action named actName in the last rendered frame (upstream
+// the action named actName in the last rendered frame (
 // window.is_action_available). Names are those given to [RegisterActionName],
 // or Go type strings for unregistered types. Useful to enable or disable menu
 // items.
@@ -143,7 +143,7 @@ func (w *Window) PossibleBindingsForInput() []keymap.Binding {
 }
 
 // dispatchKeyDownWithBindings routes a key-down through the binding pipeline
-// after key listeners (upstream dispatch_keystroke).
+// after key listeners (dispatch_keystroke).
 func (w *Window) dispatchKeyDownWithBindings(ev platform.KeyDownEvent) bool {
 	if act, _ := w.dispatchKeystroke(ev.Keystroke); act != nil {
 		w.DispatchAction(act)

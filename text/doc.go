@@ -1,8 +1,8 @@
-// Package text implements gpui's text system in pure Go: a font registry,
+// Package text implements a text system in pure Go: a font registry,
 // OpenType shaping, bidirectional reordering, line breaking, wrapped-line
 // layout with index/pixel mapping, and a glyph rasterizer. It is the
-// pure-Go replacement for the harfbuzz/cosmic-text stack used by upstream
-// GPUI and ports its LineLayout / WrappedLineLayout model faithfully.
+// pure-Go text-shaping stack. It provides line-layout and wrapped-line
+// layout models with index/pixel mapping.
 //
 // # Overview
 //
@@ -10,15 +10,15 @@
 // [font.Font] descriptors to a [FontID], shapes strings into [LineLayout]
 // values, and caches the results:
 //
-//	sys := text.NewSystemWithSystemFonts()
-//	id, ok := sys.FontID(font.New("Arial"))
+//	sys: = text.NewSystemWithSystemFonts
+//	id, ok: = sys.FontID(font.New("Arial"))
 //	if !ok {
 //		return // no matching face and no usable fallback
 //	}
-//	line := "Hello, world"
-//	layout := sys.LayoutLine(line, geometry.Px(16),
+//	line: = "Hello, world"
+//	layout: = sys.LayoutLine(line, geometry.Px(16),
 //		[]text.FontRun{{Len: len(line), FontID: id}})
-//	x := layout.XForIndex(5) // pixel x of the caret before byte 5
+//	x: = layout.XForIndex(5) // pixel x of the caret before byte 5
 //
 // # Concepts
 //

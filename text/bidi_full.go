@@ -9,7 +9,7 @@ package text
 // (Unicode BidiBrackets.txt; canonical equivalents 2329/232A are folded
 // onto 3008/3009 so they pair with the CJK family like canonical matching).
 var bidiBracketPair = map[rune]rune{
-	0x0028: 0x0029, 0x0029: 0x0028, // ( )
+	0x0028: 0x0029, 0x0029: 0x0028, //
 	0x005B: 0x005D, 0x005D: 0x005B, // [ ]
 	0x007B: 0x007D, 0x007D: 0x007B, // { }
 	0x2045: 0x2046, 0x2046: 0x2045, // ⁅ ⁆

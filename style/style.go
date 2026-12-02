@@ -18,14 +18,14 @@ type SizeDefinite struct {
 	Width, Height geometry.DefiniteLength
 }
 
-// AutoSizeLength returns a [SizeLength] with both axes auto (upstream
-// Size::auto()).
+// AutoSizeLength returns a [SizeLength] with both axes auto (
+// Size.auto).
 func AutoSizeLength() SizeLength {
 	return SizeLength{Width: geometry.AutoLength(), Height: geometry.AutoLength()}
 }
 
 // FullSizeDefinite returns a [SizeDefinite] with both axes 100% of the
-// parent (upstream Size::full()).
+// parent (Size.full).
 func FullSizeDefinite() SizeDefinite {
 	return SizeDefinite{Width: geometry.RelativeDefinite(1), Height: geometry.RelativeDefinite(1)}
 }
@@ -44,8 +44,18 @@ type Style struct {
 	Display Display
 	// Visibility hides painting while keeping layout space.
 	Visibility Visibility
+	// Direction is the authored inline direction (direction).
+	Direction LayoutDirection
+	// UnicodeBidi controls bidi formatting participation.
+	UnicodeBidi UnicodeBidi
+	// UnicodeBidiExplicit records that UnicodeBidi was authored rather than
+	// inherited (unicode_bidi_explicit).
+	UnicodeBidiExplicit bool
 	// Overflow is the per-axis overflow behavior, indexed x (0) then y (1).
 	Overflow [2]Overflow
+	// OverflowFade fades clipped content near the edges (
+	// overflow_fade).
+	OverflowFade geometry.EdgesAbsolute
 	// ScrollbarWidth is the space reserved for a scrollbar on scrolling axes.
 	ScrollbarWidth geometry.AbsoluteLength
 	// AllowConcurrentScroll lets one scroll gesture move both axes.
@@ -79,6 +89,8 @@ type Style struct {
 	AlignItems *AlignItems
 	// AlignSelf overrides the parent's AlignItems for this element.
 	AlignSelf *AlignItems
+	// VerticalAlign aligns this element in an inline formatting context.
+	VerticalAlign VerticalAlign
 	// AlignContent distributes wrapped flex lines on the cross axis.
 	AlignContent *AlignContent
 	// JustifyContent distributes children on the main axis.
@@ -105,11 +117,28 @@ type Style struct {
 	BorderColor *gc.Hsla
 	// BorderStyle is solid or dashed.
 	BorderStyle BorderStyle
+	// BorderDashedLength is the dash length as a multiple of the border
+	// width (border_dashed_length; default 2).
+	BorderDashedLength float32
+	// BorderDashedGap is the gap between dashes as a multiple of the border
+	// width (border_dashed_gap; default 1).
+	BorderDashedGap float32
 	// CornerRadii are the per-corner radii, clamped to half the shorter
 	// side at paint time.
 	CornerRadii geometry.CornersAbsolute
+	// CornerSmoothing controls the rounded-corner curvature: 0 is circular,
+	// 1 is maximum smoothing (corner_smoothing).
+	CornerSmoothing *float32
 	// BoxShadow lists the shadows in paint order. Empty for none.
 	BoxShadow []BoxShadow
+	// Ring is painted outside the element bounds.
+	Ring RingStyle
+	// InsetRing is painted inside the element bounds.
+	InsetRing RingStyle
+	// Filter applies to this element's own content and children.
+	Filter []Filter
+	// BackdropFilter applies to the content behind the element.
+	BackdropFilter []Filter
 
 	// Text is the text style, inherited by descendants through the cascade.
 	Text TextStyle
@@ -127,29 +156,31 @@ type Style struct {
 }
 
 // DefaultStyle returns the style every element starts from, matching the
-// upstream defaults: display flex, direction row, no wrapping,
+// this implementation defaults: display flex, direction row, no wrapping,
 // flex-shrink 1, auto sizes and insets, zero margin/padding/border,
 // visible overflow and [DefaultTextStyle] text.
 func DefaultStyle() Style {
 	return Style{
-		Display:        DisplayFlex,
-		Visibility:     VisibilityVisible,
-		Overflow:       [2]Overflow{OverflowVisible, OverflowVisible},
-		ScrollbarWidth: geometry.PixelsLength(geometry.PixelsZero),
-		Position:       PositionRelative,
-		Inset:          geometry.AutoEdgesOfLength(),
-		Size:           AutoSizeLength(),
-		MinSize:        AutoSizeLength(),
-		MaxSize:        AutoSizeLength(),
-		Margin:         geometry.ZeroEdgesOfLength(),
-		Padding:        geometry.ZeroEdgesDefinite(),
-		BorderWidths:   geometry.ZeroEdgesAbsolute(),
-		FlexDirection:  FlexDirectionRow,
-		FlexWrap:       FlexWrapNone,
-		FlexBasis:      geometry.AutoLength(),
-		FlexShrink:     1.0,
-		CornerRadii:    geometry.ZeroCornersAbsolute(),
-		Text:           DefaultTextStyle(),
+		Display:            DisplayFlex,
+		Visibility:         VisibilityVisible,
+		Overflow:           [2]Overflow{OverflowVisible, OverflowVisible},
+		ScrollbarWidth:     geometry.PixelsLength(geometry.PixelsZero),
+		Position:           PositionRelative,
+		Inset:              geometry.AutoEdgesOfLength(),
+		Size:               AutoSizeLength(),
+		MinSize:            AutoSizeLength(),
+		MaxSize:            AutoSizeLength(),
+		Margin:             geometry.ZeroEdgesOfLength(),
+		Padding:            geometry.ZeroEdgesDefinite(),
+		BorderWidths:       geometry.ZeroEdgesAbsolute(),
+		FlexDirection:      FlexDirectionRow,
+		FlexWrap:           FlexWrapNone,
+		FlexBasis:          geometry.AutoLength(),
+		FlexShrink:         1.0,
+		CornerRadii:        geometry.ZeroCornersAbsolute(),
+		BorderDashedLength: DefaultBorderDashedLength,
+		BorderDashedGap:    DefaultBorderDashedGap,
+		Text:               DefaultTextStyle(),
 	}
 }
 
@@ -208,6 +239,13 @@ func (s *Style) Refine(ref *StyleRefinement) {
 	if ref.Visibility != nil {
 		s.Visibility = *ref.Visibility
 	}
+	if ref.Direction != nil {
+		s.Direction = *ref.Direction
+	}
+	if ref.UnicodeBidi != nil {
+		s.UnicodeBidi = *ref.UnicodeBidi
+		s.UnicodeBidiExplicit = true
+	}
 	if ref.Overflow != nil {
 		if ref.Overflow.X != nil {
 			s.Overflow[0] = *ref.Overflow.X
@@ -218,6 +256,12 @@ func (s *Style) Refine(ref *StyleRefinement) {
 	}
 	if ref.ScrollbarWidth != nil {
 		s.ScrollbarWidth = *ref.ScrollbarWidth
+	}
+	if ref.OverflowFade != nil {
+		refineEdgeAbsolute(&s.OverflowFade.Top, ref.OverflowFade.Top)
+		refineEdgeAbsolute(&s.OverflowFade.Right, ref.OverflowFade.Right)
+		refineEdgeAbsolute(&s.OverflowFade.Bottom, ref.OverflowFade.Bottom)
+		refineEdgeAbsolute(&s.OverflowFade.Left, ref.OverflowFade.Left)
 	}
 	if ref.AllowConcurrentScroll != nil {
 		s.AllowConcurrentScroll = *ref.AllowConcurrentScroll
@@ -274,6 +318,9 @@ func (s *Style) Refine(ref *StyleRefinement) {
 	if ref.AlignSelf != nil {
 		s.AlignSelf = ref.AlignSelf
 	}
+	if ref.VerticalAlign != nil {
+		s.VerticalAlign = *ref.VerticalAlign
+	}
 	if ref.AlignContent != nil {
 		s.AlignContent = ref.AlignContent
 	}
@@ -308,6 +355,12 @@ func (s *Style) Refine(ref *StyleRefinement) {
 	if ref.BorderStyle != nil {
 		s.BorderStyle = *ref.BorderStyle
 	}
+	if ref.BorderDashedLength != nil {
+		s.BorderDashedLength = *ref.BorderDashedLength
+	}
+	if ref.BorderDashedGap != nil {
+		s.BorderDashedGap = *ref.BorderDashedGap
+	}
 	if ref.CornerRadii != nil {
 		refineCornerAbsolute(&s.CornerRadii.TopLeft, ref.CornerRadii.TopLeft)
 		refineCornerAbsolute(&s.CornerRadii.TopRight, ref.CornerRadii.TopRight)
@@ -316,6 +369,22 @@ func (s *Style) Refine(ref *StyleRefinement) {
 	}
 	if ref.BoxShadow != nil {
 		s.BoxShadow = ref.BoxShadow
+	}
+	if ref.CornerSmoothing != nil {
+		v := *ref.CornerSmoothing
+		s.CornerSmoothing = &v
+	}
+	if ref.Ring != nil {
+		s.Ring = *ref.Ring
+	}
+	if ref.InsetRing != nil {
+		s.InsetRing = *ref.InsetRing
+	}
+	if ref.Filter != nil {
+		s.Filter = ref.Filter
+	}
+	if ref.BackdropFilter != nil {
+		s.BackdropFilter = ref.BackdropFilter
 	}
 	if ref.Text != nil && !ref.Text.IsEmpty() {
 		s.Text.Refine(ref.Text)
@@ -431,10 +500,16 @@ type CornersAbsoluteRefinement struct {
 // Fields mirror [Style]; see there for the meaning of each property.
 // BoxShadow is distinguished by nil versus empty: nil leaves the shadow
 // alone, an empty non-nil slice clears it.
+// Transition has no [Style] counterpart: it is read by the interactive
+// elements (Div) at paint time to animate hover/active color changes.
 type StyleRefinement struct {
-	Display               *Display
-	Visibility            *Visibility
+	Display     *Display
+	Visibility  *Visibility
+	Direction   *LayoutDirection
+	UnicodeBidi *UnicodeBidi
+
 	Overflow              *PointOverflowRefinement
+	OverflowFade          *EdgesAbsoluteRefinement
 	ScrollbarWidth        *geometry.AbsoluteLength
 	AllowConcurrentScroll *bool
 	RestrictScrollToAxis  *bool
@@ -453,6 +528,7 @@ type StyleRefinement struct {
 
 	AlignItems     *AlignItems
 	AlignSelf      *AlignItems
+	VerticalAlign  *VerticalAlign
 	AlignContent   *AlignContent
 	JustifyContent *AlignContent
 	Gap            *SizeDefiniteRefinement
@@ -463,15 +539,27 @@ type StyleRefinement struct {
 	FlexGrow      *float32
 	FlexShrink    *float32
 
-	Background  *gc.Background
-	BorderColor *gc.Hsla
-	BorderStyle *BorderStyle
-	CornerRadii *CornersAbsoluteRefinement
-	BoxShadow   []BoxShadow
+	Background         *gc.Background
+	BorderColor        *gc.Hsla
+	BorderStyle        *BorderStyle
+	BorderDashedLength *float32
+	BorderDashedGap    *float32
+	CornerRadii        *CornersAbsoluteRefinement
+	CornerSmoothing    *float32
+	BoxShadow          []BoxShadow
+	Ring               *RingStyle
+	InsetRing          *RingStyle
+	Filter             []Filter
+	BackdropFilter     []Filter
 
 	Text        *TextStyleRefinement
 	MouseCursor *CursorStyle
 	Opacity     *float32
+
+	// Transition animates state-change color changes (hover/active); see
+	// [Transition]. It is carried on the element's own refinement and has
+	// no [Style] counterpart (interactive elements read it at paint time).
+	Transition *Transition
 
 	GridCols     *GridTemplate
 	GridRows     *GridTemplate
@@ -484,17 +572,25 @@ func NewStyleRefinement() *StyleRefinement { return &StyleRefinement{} }
 
 // IsEmpty reports whether no property is set. A nil receiver is empty.
 func (r *StyleRefinement) IsEmpty() bool {
-	return r == nil || (r.Display == nil && r.Visibility == nil && r.Overflow == nil &&
+	return r == nil || (r.Display == nil && r.Visibility == nil && r.Direction == nil &&
+		r.UnicodeBidi == nil &&
+		r.Overflow == nil && r.OverflowFade == nil &&
 		r.ScrollbarWidth == nil && r.AllowConcurrentScroll == nil && r.RestrictScrollToAxis == nil &&
 		r.Position == nil && r.Inset == nil && r.Size == nil && r.MinSize == nil &&
 		r.MaxSize == nil && r.AspectRatio == nil && r.Margin == nil && r.Padding == nil &&
 		r.BorderWidths == nil && r.AlignItems == nil && r.AlignSelf == nil &&
+		r.VerticalAlign == nil &&
 		r.AlignContent == nil && r.JustifyContent == nil && r.Gap == nil &&
 		r.FlexDirection == nil && r.FlexWrap == nil && r.FlexBasis == nil &&
 		r.FlexGrow == nil && r.FlexShrink == nil && r.Background == nil &&
-		r.BorderColor == nil && r.BorderStyle == nil && r.CornerRadii == nil &&
-		r.BoxShadow == nil && r.Text.IsEmpty() && r.MouseCursor == nil &&
-		r.Opacity == nil && r.GridCols == nil && r.GridRows == nil && r.GridLocation == nil)
+		r.BorderColor == nil && r.BorderStyle == nil &&
+		r.BorderDashedLength == nil && r.BorderDashedGap == nil &&
+		r.CornerRadii == nil && r.CornerSmoothing == nil &&
+		r.BoxShadow == nil && r.Ring == nil && r.InsetRing == nil &&
+		r.Filter == nil && r.BackdropFilter == nil &&
+		r.Text.IsEmpty() && r.MouseCursor == nil &&
+		r.Opacity == nil && r.Transition == nil &&
+		r.GridCols == nil && r.GridRows == nil && r.GridLocation == nil)
 }
 
 // Merge returns a refinement equivalent to applying r and then other, so
@@ -516,6 +612,12 @@ func (r *StyleRefinement) Merge(other *StyleRefinement) *StyleRefinement {
 	if other.Visibility != nil {
 		out.Visibility = other.Visibility
 	}
+	if other.Direction != nil {
+		out.Direction = other.Direction
+	}
+	if other.UnicodeBidi != nil {
+		out.UnicodeBidi = other.UnicodeBidi
+	}
 	if other.Overflow != nil {
 		if out.Overflow == nil {
 			out.Overflow = other.Overflow
@@ -532,6 +634,26 @@ func (r *StyleRefinement) Merge(other *StyleRefinement) *StyleRefinement {
 	}
 	if other.ScrollbarWidth != nil {
 		out.ScrollbarWidth = other.ScrollbarWidth
+	}
+	if other.OverflowFade != nil {
+		if out.OverflowFade == nil {
+			out.OverflowFade = other.OverflowFade
+		} else {
+			m := *out.OverflowFade
+			if other.OverflowFade.Top != nil {
+				m.Top = other.OverflowFade.Top
+			}
+			if other.OverflowFade.Right != nil {
+				m.Right = other.OverflowFade.Right
+			}
+			if other.OverflowFade.Bottom != nil {
+				m.Bottom = other.OverflowFade.Bottom
+			}
+			if other.OverflowFade.Left != nil {
+				m.Left = other.OverflowFade.Left
+			}
+			out.OverflowFade = &m
+		}
 	}
 	if other.AllowConcurrentScroll != nil {
 		out.AllowConcurrentScroll = other.AllowConcurrentScroll
@@ -673,6 +795,9 @@ func (r *StyleRefinement) Merge(other *StyleRefinement) *StyleRefinement {
 	if other.AlignSelf != nil {
 		out.AlignSelf = other.AlignSelf
 	}
+	if other.VerticalAlign != nil {
+		out.VerticalAlign = other.VerticalAlign
+	}
 	if other.AlignContent != nil {
 		out.AlignContent = other.AlignContent
 	}
@@ -717,6 +842,12 @@ func (r *StyleRefinement) Merge(other *StyleRefinement) *StyleRefinement {
 	if other.BorderStyle != nil {
 		out.BorderStyle = other.BorderStyle
 	}
+	if other.BorderDashedLength != nil {
+		out.BorderDashedLength = other.BorderDashedLength
+	}
+	if other.BorderDashedGap != nil {
+		out.BorderDashedGap = other.BorderDashedGap
+	}
 	if other.CornerRadii != nil {
 		if out.CornerRadii == nil {
 			out.CornerRadii = other.CornerRadii
@@ -739,6 +870,21 @@ func (r *StyleRefinement) Merge(other *StyleRefinement) *StyleRefinement {
 	}
 	if other.BoxShadow != nil {
 		out.BoxShadow = other.BoxShadow
+	}
+	if other.CornerSmoothing != nil {
+		out.CornerSmoothing = other.CornerSmoothing
+	}
+	if other.Ring != nil {
+		out.Ring = other.Ring
+	}
+	if other.InsetRing != nil {
+		out.InsetRing = other.InsetRing
+	}
+	if other.Filter != nil {
+		out.Filter = other.Filter
+	}
+	if other.BackdropFilter != nil {
+		out.BackdropFilter = other.BackdropFilter
 	}
 	if other.Text != nil {
 		out.Text = out.Text.Merge(other.Text)
@@ -777,6 +923,10 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 		m := *r.Overflow
 		out.Overflow = &m
 	}
+	if r.OverflowFade != nil {
+		m := *r.OverflowFade
+		out.OverflowFade = &m
+	}
 	if r.Inset != nil {
 		m := *r.Inset
 		out.Inset = &m
@@ -808,6 +958,20 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 	if r.CornerRadii != nil {
 		m := *r.CornerRadii
 		out.CornerRadii = &m
+	}
+	if r.Ring != nil {
+		m := *r.Ring
+		out.Ring = &m
+	}
+	if r.InsetRing != nil {
+		m := *r.InsetRing
+		out.InsetRing = &m
+	}
+	if r.Filter != nil {
+		out.Filter = append([]Filter(nil), r.Filter...)
+	}
+	if r.BackdropFilter != nil {
+		out.BackdropFilter = append([]Filter(nil), r.BackdropFilter...)
 	}
 	if r.Gap != nil {
 		m := *r.Gap

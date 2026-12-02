@@ -90,7 +90,7 @@ func (f *Font) InMarkFilterSet(setIdx uint16, gid uint16) bool {
 	return CoverageContainsAt(f.GDEF.data, f.GDEF.markGlyphSetCovOffs[setIdx], gid)
 }
 
-// ClassDefValue evaluates a ClassDef table at data[off:] for one glyph
+// ClassDefValue evaluates a ClassDef table at data[off: ] for one glyph
 // (OpenType "class definition table", shared by GDEF and the class-based
 // contextual lookup formats).
 func ClassDefValue(data []byte, off int, gid uint16) int {

@@ -7,11 +7,11 @@ import (
 )
 
 // ScrollHandle observes and drives a scrollable div's offset from outside
-// the element tree (up gpui::ScrollHandle). A div opts in with
+// the element tree (up gpui.ScrollHandle). A div opts in with
 // TrackScroll(handle); every prepaint the handle mirrors the live offset,
 // content size and viewport, and programmatic requests (SetTop,
 // ScrollToBottom, Autoscroll) apply on the next prepaint — the same
-// next-frame timing as upstream request_scroll_to.
+// next-frame timing as SetTop.
 //
 // The zero value is not usable; construct with NewScrollHandle.
 type ScrollHandle struct {
@@ -107,8 +107,8 @@ func (h *ScrollHandle) SetLeft(left geometry.Pixels) {
 }
 
 // ScrollTopBy adds delta to the pending logical top offset, accumulating
-// same-frame requests (upstream's scroll_by semantics): several wheel
-// events between frames must sum, while Top() mirrors only the last
+// same-frame requests (scroll-by semantics): several wheel
+// events between frames must sum, while Top mirrors only the last
 // prepaint. It applies on the next prepaint of the tracked div.
 func (h *ScrollHandle) ScrollTopBy(delta float32) {
 	h.mu.Lock()
@@ -144,7 +144,7 @@ func (h *ScrollHandle) ScrollLeftBy(delta float32) {
 }
 
 // SetTop requests a logical top offset (>= 0, clamped); it applies on the
-// next prepaint of the tracked div (upstream request_scroll_to timing).
+// next prepaint of the tracked div.
 func (h *ScrollHandle) SetTop(top geometry.Pixels) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -163,7 +163,7 @@ func (h *ScrollHandle) ScrollToTop() { h.SetTop(geometry.Px(0)) }
 func (h *ScrollHandle) ScrollToBottom() { h.SetTop(h.MaxTop()) }
 
 // Autoscroll marks the handle to follow the bottom: every prepaint of the
-// tracked div clamps its offset to the newest content bottom (upstream
+// tracked div clamps its offset to the newest content bottom (
 // autoscroll / scroll-to-bottom behavior, e.g. terminal tail-following).
 func (h *ScrollHandle) Autoscroll() {
 	h.mu.Lock()

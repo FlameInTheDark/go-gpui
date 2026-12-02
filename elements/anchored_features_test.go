@@ -17,8 +17,8 @@ func anchoredChildBox() *Div {
 }
 
 // TestAnchoredPositionPlacesAtPoint verifies Position pins the child's
-// anchor corner at an explicit window-space point (upstream
-// Anchored::position / Placement::At).
+// anchor corner at an explicit window-space point (
+// Anchored.position / Placement.At).
 func TestAnchoredPositionPlacesAtPoint(t *testing.T) {
 	var anchored *Anchored
 	var child *Div
@@ -35,7 +35,7 @@ func TestAnchoredPositionPlacesAtPoint(t *testing.T) {
 
 // TestAnchoredAttachFlipsToOtherSideOfTarget verifies the Attached
 // placement flips to the other side of the target when the near side
-// overflows the window (upstream Anchored::attach): a child attached with
+// overflows the window (Anchored.attach): a child attached with
 // its top-left on a row's top-right near the right edge moves to the left
 // of the row when it does not fit on the right.
 func TestAnchoredAttachFlipsToOtherSideOfTarget(t *testing.T) {
@@ -58,7 +58,7 @@ func TestAnchoredAttachFlipsToOtherSideOfTarget(t *testing.T) {
 	if b.Origin.X.AsF32() > 300 {
 		t.Fatalf("attached child should flip to the left of the target, got origin.x=%v", b.Origin.X.AsF32())
 	}
-	// Upstream flips both the anchor corner and the target corner: the
+	// The implementation flips both the anchor corner and the target corner: the
 	// child's TopRight lands on the target's TopLeft (340).
 	if d := b.Right().AsF32() - 340; d < -0.51 || d > 0.51 {
 		t.Fatalf("flipped child right edge = %v, want 340 (the target's left)", b.Right().AsF32())
@@ -76,7 +76,7 @@ func TestAnchoredAttachFlipsToOtherSideOfTarget(t *testing.T) {
 
 // TestAnchoredSnapToWindowWithMargin verifies SnapToWindowWithMargin
 // leaves a margin when clamping an overflowing placement to the window
-// edge (upstream snap_to_window_with_margin).
+// edge (snap_to_window_with_margin).
 func TestAnchoredSnapToWindowWithMargin(t *testing.T) {
 	var anchored *Anchored
 	var child *Div
@@ -99,8 +99,8 @@ func TestAnchoredSnapToWindowWithMargin(t *testing.T) {
 // TestAnchoredLocalPositionMode verifies PositionModeLocal interprets the
 // position relative to the parent element: the Anchored element sits at
 // (50, 60) inside the window, and a local position of (10, 20) places the
-// child at (60, 80) in window coordinates (upstream
-// AnchoredPositionMode::Local).
+// child at (60, 80) in window coordinates (
+// AnchoredPositionMode.Local).
 func TestAnchoredLocalPositionMode(t *testing.T) {
 	var anchored *Anchored
 	var child *Div
@@ -121,8 +121,8 @@ func TestAnchoredLocalPositionMode(t *testing.T) {
 		return host
 	})
 	b := win.ElementBounds(child)
-	// The host is at (0,0)-(300,200); the anchored wrapper at (50,60); the
-	// local position adds (10,20) in window mode coordinates only when the
+	// The host is at (0, 0)-(300, 200); the anchored wrapper at (50, 60); the
+	// local position adds (10, 20) in window mode coordinates only when the
 	// parent origin shifts — the child lands at (60, 80).
 	if b.Origin.X.AsF32() < 59 || b.Origin.X.AsF32() > 61 {
 		t.Fatalf("local-mode child origin.x = %v, want ~60", b.Origin.X.AsF32())

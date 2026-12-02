@@ -12,15 +12,15 @@ import (
 // Two framework bugs hid behind one symptom ("description text is
 // overlapping"):
 //
-//  1. contentSize measured container items at max-content, so the row's
-//     flex basis missed the wrapped lines — the row kept its minimum height
-//     and the second text line painted over the next row's border.
-//  2. The probe cache returned memoized subtree computes, while a later
-//     max-content probe rewrote the leaf's stored layout with unwrapped
-//     bounds; the final bounded compute — a probe-cache hit — left that
-//     stale layout in place and the text painted as one clipped line under
-//     the control. Commit mode (layoutInput.commit) now rewrites every
-//     descendant's stored layout on the final pass.
+// 1. contentSize measured container items at max-content, so the row's
+// flex basis missed the wrapped lines — the row kept its minimum height
+// and the second text line painted over the next row's border.
+// 2. The probe cache returned memoized subtree computes, while a later
+// max-content probe rewrote the leaf's stored layout with unwrapped
+// bounds; the final bounded compute — a probe-cache hit — left that
+// stale layout in place and the text painted as one clipped line under
+// the control. Commit mode (layoutInput.commit) now rewrites every
+// descendant's stored layout on the final pass.
 func TestWrappedRowGrowsAndCommitsFinalLayout(t *testing.T) {
 	tree := NewTree()
 	root := tree.NewNode(DefaultStyle())
@@ -87,7 +87,7 @@ func TestWrappedRowGrowsAndCommitsFinalLayout(t *testing.T) {
 		t.Fatalf("description did not wrap in its final layout: height %.2f (two 14px lines expected)", dl.Height)
 	}
 
-	// ...and the column stretches its children to its final width — the
+	//...and the column stretches its children to its final width — the
 	// description's box must match the column, not the 270px max-content
 	// probe a measurement elsewhere in the tree left behind.
 	colW := tree.Layout(col).Width

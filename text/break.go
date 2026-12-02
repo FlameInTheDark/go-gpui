@@ -90,7 +90,7 @@ func classOf(r rune) breakClass {
 
 func isCJK(r rune) bool {
 	switch {
-	case r >= 0x2E80 && r <= 0x9FFF, // CJK radicals .. Yi
+	case r >= 0x2E80 && r <= 0x9FFF, // CJK radicals.. Yi
 		r >= 0xAC00 && r <= 0xD7AF, // Hangul syllables
 		r >= 0xF900 && r <= 0xFAFF,
 		r >= 0x20000 && r <= 0x2FA1F:
@@ -164,40 +164,40 @@ func canBreakBetween(prev, cur breakClass, prevR, curR rune) bool {
 }
 
 // ---------------------------------------------------------------------------
-// WrapWithIndent (upstream line_wrapper.rs IndentAdjustment, condensed to a
+// WrapWithIndent (IndentAdjustment, condensed to a
 // pure string-level helper without font metrics)
 // ---------------------------------------------------------------------------
 
 // WrapWithIndent wraps each line of text to width and prefixes every
 // continuation line with the first line's leading indent (spaces/tabs), the
-// string-level equivalent of upstream LineWrapper::wrap_line with
-// IndentAdjustment::SameIndent (line_wrapper.rs, the default adjustment:
+// string-level equivalent of wrapping with the same-indent adjustment
+// (the default:
 // "Match the original line's leading whitespace").
 //
-// Exact rule implemented (upstream measures real glyph widths and returns
-// Boundary{byte index, indent columns}; this port has no font, so it counts
+// Exact rule implemented (measures real glyph widths and returns
+// Boundary{byte index, indent columns}; this implementation has no font, so it counts
 // columns instead — a space is one column, a tab is indentWidth columns, and
 // width is in those columns):
 //
-//  1. Each input line (split on '\n') is wrapped independently at UAX #14
-//     break opportunities (BreakOpportunities; long words are hard-split).
-//     The first row keeps the leading indent as-is because it is part of the
-//     text; continuation rows get the leading indent prefixed, and the
-//     indent counts toward the row width, like upstream adds indent_width to
-//     the row width after each wrap.
-//  2. Up/down adjustment (upstream base_indent = min(MAX_INDENT,
-//     first_non_whitespace_ix - last_wrap_ix)): when the leading indent
-//     fills an entire row on its own (indent columns >= width, or the line
-//     is all whitespace), the first visual row is blank-ish and the
-//     continuation unindents by one level — one indentWidth worth of
-//     columns is dropped from the indent (upstream gives that continuation
-//     row indent 0, because the wrap happened before any non-whitespace
-//     character). While the remaining indent would still fill a whole row,
-//     it is unindented another level, so wrapped rows never degrade into
-//     the cascading whitespace-only rows upstream's comment warns about.
-//  3. Rows are right-trimmed of spaces/tabs; a whitespace-only row keeps
-//     its (width-limited) whitespace so the blank-ish first indent row
-//     stays visible.
+// 1. Each input line (split on '\n') is wrapped independently at UAX #14
+// break opportunities (BreakOpportunities; long words are hard-split).
+// The first row keeps the leading indent as-is because it is part of the
+// text; continuation rows get the leading indent prefixed, and the
+// indent counts toward the row width, as indent_width is added to
+// the row width after each wrap.
+// 2. Up/down adjustment (base_indent = min(MAX_INDENT,
+// first_non_whitespace_ix - last_wrap_ix)): when the leading indent
+// fills an entire row on its own (indent columns >= width, or the line
+// is all whitespace), the first visual row is blank-ish and the
+// continuation unindents by one level — one indentWidth worth of
+// columns is dropped from the indent (gives that continuation
+// row indent 0, because the wrap happened before any non-whitespace
+// character). While the remaining indent would still fill a whole row,
+// it is unindented another level, so wrapped rows never degrade into
+// the cascading whitespace-only rows this avoids.
+// 3. Rows are right-trimmed of spaces/tabs; a whitespace-only row keeps
+// its (width-limited) whitespace so the blank-ish first indent row
+// stays visible.
 //
 // Short lines produce no continuation: a line that fits within width is
 // returned unchanged. An empty text yields one empty row.
@@ -223,7 +223,7 @@ func WrapWithIndent(text string, width float32, indentWidth float32) []string {
 // documented on WrapWithIndent.
 func wrapIndentLine(line string, width, level float32) []string {
 	// Leading indent: the run of spaces/tabs before the first non-whitespace
-	// character (upstream first_non_whitespace_ix).
+	// character (first_non_whitespace_ix).
 	ix := 0
 	for ix < len(line) && (line[ix] == ' ' || line[ix] == '\t') {
 		ix++
@@ -231,14 +231,14 @@ func wrapIndentLine(line string, width, level float32) []string {
 	indent, rest := line[:ix], line[ix:]
 	indentCols := stringColumns(indent, level)
 
-	// Blank or all-whitespace line: a single row, no continuation (upstream
-	// wraps all-whitespace lines with indent 0; the port keeps the row
+	// Blank or all-whitespace line: a single row, no continuation (
+	// wraps all-whitespace lines with indent 0; this implementation keeps the row
 	// verbatim).
 	if rest == "" {
 		return []string{line}
 	}
 
-	// Continuation indent (upstream IndentAdjustment::SameIndent keeps the
+	// Continuation indent (IndentAdjustment.SameIndent keeps the
 	// line's leading whitespace on every continuation row).
 	contIndent, contCols := indent, indentCols
 	if indentCols >= width {
@@ -255,7 +255,7 @@ func wrapIndentLine(line string, width, level float32) []string {
 
 	// First row budget: the indent is part of the text, so the first row
 	// fits width - indentCols columns of content. Continuation rows fit
-	// width - contCols columns after the prefixed indent (upstream adds the
+	// width - contCols columns after the prefixed indent (adds the
 	// indent to the row width after each wrap).
 	var rows []string
 	budget := width - indentCols
@@ -269,7 +269,7 @@ func wrapIndentLine(line string, width, level float32) []string {
 	} else {
 		rows = wrapRows(rest, budget, level)
 		// The first row carries the line's own leading indent (it was
-		// stripped above for measuring; upstream keeps it in the text).
+		// stripped above for measuring; this implementation keeps it in the text).
 		rows[0] = indent + rows[0]
 	}
 	// Continuation rows carry the indent (SameIndent).
@@ -302,7 +302,7 @@ func wrapRows(s string, budget, level float32) []string {
 		if best == 0 {
 			// No break opportunity fits (or an oversized single word): hard
 			// split at the budget boundary; an oversized grapheme stays
-			// intact even if it exceeds the width (upstream keeps oversized
+			// intact even if it exceeds the width (keeps oversized
 			// graphemes intact too).
 			best = byteIndexForColumns(s[start:], budget, level)
 		}
@@ -315,8 +315,7 @@ func wrapRows(s string, budget, level float32) []string {
 		rows = append(rows, row)
 		start += best
 		// Breaks land after spaces, so skip the remaining run before the
-		// next row (the carried space is dropped, like upstream trims the
-		// carried suffix).
+		// next row (the carried space is dropped).
 		for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
 			start++
 		}

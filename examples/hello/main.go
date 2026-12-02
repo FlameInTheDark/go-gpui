@@ -7,8 +7,8 @@
 // --headless it renders one PNG and verifies a click through the input
 // pipeline:
 //
-//	go run ./examples/hello
-//	go run ./examples/hello --headless --out /tmp/frames
+//	go run./examples/hello
+//	go run./examples/hello --headless --out /tmp/frames
 package main
 
 import (
@@ -104,7 +104,7 @@ func (s *helloState) render(handle *gpui.WindowHandle[helloState], cx *app.App) 
 		)
 }
 
-// promptButton opens an info prompt (upstream Window::prompt).
+// promptButton opens an info prompt (Window.prompt).
 func promptButton() *elements.Div {
 	return elements.NewDiv().
 		ID(elements.ButtonID("prompt")).
@@ -113,12 +113,12 @@ func promptButton() *elements.Div {
 		Child(elements.NewText("Prompt").WithTextColor(bg)).
 		OnClick(func(ev gpui.ClickEvent, w *gpui.Window) {
 			w.Prompt(gpui.PromptLevelInfo, "hello, go-gpui",
-				"This dialog is the ported prompt system.", "",
+				"This dialog is the prompt system.", "",
 				[]gpui.PromptAction{{Label: "OK"}})
 		})
 }
 
-// zoomButtons wire the window zoom API (upstream Window::zoom).
+// zoomButtons wire the window zoom API (Window.zoom).
 func zoomButtons() *elements.Div {
 	zoomRow := elements.NewDiv().Flex().ItemsCenter().Gap_2().
 		A11y(gpui.AccessibilityContainer, "zoom controls")

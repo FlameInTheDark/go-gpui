@@ -10,6 +10,7 @@ import (
 	core "github.com/FlameInTheDark/go-gpui/gpui"
 	"github.com/FlameInTheDark/go-gpui/platform"
 	"github.com/FlameInTheDark/go-gpui/platform/auto"
+	"github.com/FlameInTheDark/go-gpui/style"
 )
 
 type (
@@ -34,6 +35,15 @@ type (
 	// Title is enough to get started and zero values select platform
 	// defaults.
 	WindowOptions = platform.WindowOptions
+	// Transition describes a state-change color animation attached to a
+	// [Div]: hover and active colors interpolate over the duration
+	// instead of snapping. It is an alias of
+	// [github.com/FlameInTheDark/go-gpui/style.Transition].
+	Transition = style.Transition
+	// TransitionProperty selects which colors a [Transition] animates
+	// (background, border, text). It is an alias of
+	// [github.com/FlameInTheDark/go-gpui/style.TransitionProperty].
+	TransitionProperty = style.TransitionProperty
 )
 
 // Run opens a native window and runs its event loop until the window closes.
@@ -84,7 +94,7 @@ func run(p platform.Platform, opts WindowOptions, render func(*Window) Element) 
 func Div(children ...Element) *elements.Div { return elements.NewDiv().Children(children...) }
 
 // Row creates a horizontal flex container with the given children. It is
-// [Div] with display:flex and the default (row) flex direction.
+// [Div] with display: flex and the default (row) flex direction.
 func Row(children ...Element) *elements.Div { return Div(children...).Flex() }
 
 // Column creates a vertical flex container with the given children. It is

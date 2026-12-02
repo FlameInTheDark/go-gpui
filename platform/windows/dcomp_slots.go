@@ -18,23 +18,23 @@ package windows
 // idxgiFactory2VTable is IDXGIFactory2's method order. Derivation
 // (dxgi.h + dxgi1_2.h):
 //
-//	IUnknown          0-2  QueryInterface, AddRef, Release
-//	IDXGIObject       3-6  SetPrivateData, SetPrivateDataInterface,
-//	                       GetPrivateData, GetParent
-//	IDXGIFactory      7-11 EnumAdapters, MakeWindowAssociation,
-//	                       GetWindowAssociation, CreateSwapChain,
-//	                       CreateSoftwareAdapter
-//	IDXGIFactory1    12-13 EnumAdapters1, IsCurrent
-//	IDXGIFactory2    14-24 GetWindowAssociation, CreateSwapChainForHwnd,
-//	                       CreateSwapChainForCoreWindow,
-//	                       GetSharedResourceAdapterLuid,
-//	                       RegisterStereoStatusWindow,
-//	                       RegisterStereoStatusEvent,
-//	                       UnregisterStereoStatus,
-//	                       RegisterOcclusionStatusWindow,
-//	                       RegisterOcclusionStatusEvent,
-//	                       UnregisterOcclusionStatus,
-//	                       CreateSwapChainForComposition
+//	IUnknown 0-2 QueryInterface, AddRef, Release
+//	IDXGIObject 3-6 SetPrivateData, SetPrivateDataInterface,
+//	 GetPrivateData, GetParent
+//	IDXGIFactory 7-11 EnumAdapters, MakeWindowAssociation,
+//	 GetWindowAssociation, CreateSwapChain,
+//	 CreateSoftwareAdapter
+//	IDXGIFactory1 12-13 EnumAdapters1, IsCurrent
+//	IDXGIFactory2 14-24 GetWindowAssociation, CreateSwapChainForHwnd,
+//	 CreateSwapChainForCoreWindow,
+//	 GetSharedResourceAdapterLuid,
+//	 RegisterStereoStatusWindow,
+//	 RegisterStereoStatusEvent,
+//	 UnregisterStereoStatus,
+//	 RegisterOcclusionStatusWindow,
+//	 RegisterOcclusionStatusEvent,
+//	 UnregisterOcclusionStatus,
+//	 CreateSwapChainForComposition
 var idxgiFactory2VTable = []string{
 	"QueryInterface", "AddRef", "Release",
 	"SetPrivateData",                // 3
@@ -43,7 +43,7 @@ var idxgiFactory2VTable = []string{
 	"GetParent",                     // 6
 	"EnumAdapters",                  // 7
 	"MakeWindowAssociation",         // 8
-	"GetWindowAssociation",          // 9  (IDXGIFactory)
+	"GetWindowAssociation",          // 9 (IDXGIFactory)
 	"CreateSwapChain",               // 10
 	"CreateSoftwareAdapter",         // 11
 	"EnumAdapters1",                 // 12
@@ -65,16 +65,16 @@ var idxgiFactory2VTable = []string{
 // the interface DCompositionCreateDevice returns, IID
 // c37ea93a-e7aa-450d-b16f-9746cb0407d3). Derivation:
 //
-//	IUnknown        0-2  QueryInterface, AddRef, Release
-//	(own methods)   3-22 Commit, GetFrameStatistics, CreateTargetForHwnd,
-//	                     CreateVisual, CreateClip, CreateAnimation,
-//	                     CreateEffectGroup, CreateTransform,
-//	                     CreateTranslateTransform, CreateScaleTransform,
-//	                     CreateRotateTransform, CreateSkewTransform,
-//	                     CreateMatrixTransform, CreateTransformGroup,
-//	                     CreateTranslateTransform3D, CreateScaleTransform3D,
-//	                     CreateRotateTransform3D, CreateMatrixTransform3D,
-//	                     CreateEffect, CheckDeviceState
+//	IUnknown 0-2 QueryInterface, AddRef, Release
+//	(own methods) 3-22 Commit, GetFrameStatistics, CreateTargetForHwnd,
+//	 CreateVisual, CreateClip, CreateAnimation,
+//	 CreateEffectGroup, CreateTransform,
+//	 CreateTranslateTransform, CreateScaleTransform,
+//	 CreateRotateTransform, CreateSkewTransform,
+//	 CreateMatrixTransform, CreateTransformGroup,
+//	 CreateTranslateTransform3D, CreateScaleTransform3D,
+//	 CreateRotateTransform3D, CreateMatrixTransform3D,
+//	 CreateEffect, CheckDeviceState
 //
 // (The newer IDCompositionDevice2 inserts GetMessageNextEvent and
 // WaitForMessageCompletion and shifts CreateTargetForHwnd to 7; that
@@ -115,15 +115,15 @@ var idCompositionTargetVTable = []string{
 // Derivation: the interface declares C++ OVERLOADS, and each overload
 // occupies its own vtable slot in declaration order:
 //
-//	IUnknown                        0-2  QueryInterface, AddRef, Release
-//	SetOffsetX(float)               3
-//	SetOffsetY(float)               4
-//	SetOffsetX(IDCompositionAnimation)  5
-//	SetOffsetY(IDCompositionAnimation)  6
-//	SetTransform(IDCompositionTransform)    7
-//	SetTransform(IDCompositionTransform3D)  8
-//	SetClip(IDCompositionClip)      9
-//	SetContent(IUnknown)            10
+//	IUnknown 0-2 QueryInterface, AddRef, Release
+//	SetOffsetX(float) 3
+//	SetOffsetY(float) 4
+//	SetOffsetX(IDCompositionAnimation) 5
+//	SetOffsetY(IDCompositionAnimation) 6
+//	SetTransform(IDCompositionTransform) 7
+//	SetTransform(IDCompositionTransform3D) 8
+//	SetClip(IDCompositionClip) 9
+//	SetContent(IUnknown) 10
 //
 // SetContent is the LAST method (slot 10). The overloads can never shift it:
 // a shipped COM interface's vtable is frozen, so any overload added later

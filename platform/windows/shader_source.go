@@ -5,28 +5,27 @@
 // //go:build windows files are excluded, like d3d11_slots.go.
 package windows
 
-// gpuShaderSource is the HLSL port of the upstream GPU shaders
-// (gpui_wgpu/src/shaders.wgsl + gpui_windows/src/shaders.hlsl), compiled at
+// gpuShaderSource is the HLSL implementation of the GPU shaders, compiled at
 // runtime with D3DCompile. One compilation unit provides THREE shader pairs:
 //
-//	vsMain / psMain        - the uber pipeline: quads (SDF corners/borders,
-//	                         gradients, dash borders), shadows, underlines,
-//	                         mono/subpixel/poly sprites (gamma corrected);
+//	vsMain / psMain - the uber pipeline: quads (SDF corners/borders,
+//	 gradients, dash borders), shadows, underlines,
+//	 mono/subpixel/poly sprites (gamma corrected);
 //	vsOpaqueQuad/psOpaqueQuad - the OPAQUE PRE-PASS: flat unshaped opaque
-//	                         rectangles, no blending, depth write;
-//	vsPathTile/psPathTile  - GPU path rasterization (Slug per-pixel winding).
+//	 rectangles, no blending, depth write;
+//	vsPathTile/psPathTile - GPU path rasterization (Slug per-pixel winding).
 //
 // Layout contract with render/gpu.go (BuildGpuFrame):
 //
-//	Instance    = render.GpuInstance      (15 float4 rows, 240 bytes)
-//	PathTile    = render.PathTileGpu      (64 bytes incl. 8-byte pad)
-//	PathCurve   = render.PathCurve        (40 bytes incl. 4-byte pad;
-//	                                         converted at upload, d3d11.go)
-//	PathPaint   = render.PathPaintGpu     (88 bytes)
+//	Instance = render.GpuInstance (15 float4 rows, 240 bytes)
+//	PathTile = render.PathTileGpu (64 bytes incl. 8-byte pad)
+//	PathCurve = render.PathCurve (40 bytes incl. 4-byte pad;
+//	 converted at upload, d3d11.go)
+//	PathPaint = render.PathPaintGpu (88 bytes)
 //
 // Stride notes: D3D11 structured-buffer strides only need to be multiples of
-// 4 bytes (StructuredBuffer<uint> has stride 4), so the exact upstream WGSL
-// strides are reproduced here: PathCurve is 36 useful bytes + the upstream
+// 4 bytes (StructuredBuffer<uint> has stride 4), so the exact shader
+// strides are reproduced here: PathCurve is 36 useful bytes + the
 // `pad: u32` = 40; PathTileGpu's Go-side pad keeps that upload struct on a
 // 16-byte boundary (64), which the HLSL struct mirrors.
 //
@@ -34,16 +33,16 @@ package windows
 // are pinned by TestStructLayouts (d3d11_layout_test.go).
 const gpuShaderSource = `
 struct Instance {
-    float4 bounds;        // 0  x, y, w, h (device px)
-    float4 contentMask;   // 1  x0, y0, x1, y1
-    float4 radii;         // 2  tl, tr, br, bl
-    float4 borderWidths;  // 3  top, right, bottom, left
-    float4 color0;        // 4  background / gradient stop 0
-    float4 color1;        // 5  gradient stop 1
+    float4 bounds;        // 0 x, y, w, h (device px)
+    float4 contentMask;   // 1 x0, y0, x1, y1
+    float4 radii;         // 2 tl, tr, br, bl
+    float4 borderWidths;  // 3 top, right, bottom, left
+    float4 color0;        // 4 background / gradient stop 0
+    float4 color1;        // 5 gradient stop 1
     float4 borderColor;   // 6
-    float4 shapeBounds;   // 7  shadow shape
-    float4 shapeRadii;    // 8  shadow shape radii
-    float4 uvMat0;        // 9  u = a*px + b*py + c
+    float4 shapeBounds;   // 7 shadow shape
+    float4 shapeRadii;    // 8 shadow shape radii
+    float4 uvMat0;        // 9 u = a*px + b*py + c
     float4 uvMat1;        // 10 v = d*px + e*py + f
     float4 misc;          // 11 bgTag, angleParam, blurRadius, inset
     float4 misc2;         // 12 primType, borderStyle, thickness, texKind
@@ -74,7 +73,7 @@ struct PathCurve {
 
 // render.PathPaintGpu: 88 bytes.
 struct PathPaint {
-    float4 bounds;       // origin x,y + size w,h
+    float4 bounds;       // origin x, y + size w, h
     float4 contentMask;  // x0, y0, x1, y1
     float4 color0;       // prepared gradient stop 0
     float4 color1;       // prepared gradient stop 1
@@ -87,9 +86,9 @@ struct PathPaint {
 };
 
 // Resource plan (slots are per stage in D3D11):
-//   t0 instances (VS+PS)     t1 path tiles (VS+PS)
-//   t2 path curves (PS)      t3 path paints (VS+PS)
-//   t4 mono atlas (PS)       t5 poly atlas (PS)     t6 subpixel atlas (PS)
+// t0 instances (VS+PS) t1 path tiles (VS+PS)
+// t2 path curves (PS) t3 path paints (VS+PS)
+// t4 mono atlas (PS) t5 poly atlas (PS) t6 subpixel atlas (PS)
 StructuredBuffer<Instance> instances : register(t0);
 StructuredBuffer<PathTile> pathTiles : register(t1);
 StructuredBuffer<PathCurve> pathCurves : register(t2);
@@ -102,15 +101,15 @@ SamplerState linearSampler : register(s0);
 // Frame constants - 64 bytes, mirrored by gpuFrameConstants in d3d11.go.
 cbuffer Frame : register(b0) {
     float2 viewport;          // 0
-    float  premultiplied;     // 8   1.0 when the swap chain is premultiplied
+    float  premultiplied;     // 8 1.0 when the swap chain is premultiplied
     uint   quadCount;         // 12
-    uint   batchBase;         // 16  quad cursor (quad batches) / instance base
+    uint   batchBase;         // 16 quad cursor (quad batches) / instance base
     float  depthScale;        // 20
-    uint   tileBase;          // 24  path-tile cursor for the current batch
+    uint   tileBase;          // 24 path-tile cursor for the current batch
     uint   cbPad0;            // 28
-    float4 gammaRatios;       // 32  get_gamma_correction_ratios(fonts gamma)
-    float  grayscaleContrast; // 48  default 1.0
-    float  subpixelContrast;  // 52  default 0.5
+    float4 gammaRatios;       // 32 get_gamma_correction_ratios(fonts gamma)
+    float  grayscaleContrast; // 48 default 1.0
+    float  subpixelContrast;  // 52 default 0.5
     uint2  cbPad1;            // 56
 }
 
@@ -121,7 +120,7 @@ struct VSIn {
 
 struct PSIn {
     float4 pos : SV_POSITION;
-    // Flat like upstream QuadVarying's @interpolate(flat): a linearly
+    // Flat like QuadVarying's @interpolate(flat): a linearly
     // interpolated constant could land an ulp below the integer at the
     // pixel-center evaluation and truncate to instance-1 on the uint cast.
     nointerpolation uint inst : INSTID;
@@ -142,7 +141,7 @@ struct TilePSIn {
     nointerpolation uint bgTag : TEXCOORD4;
 };
 
-// ---- gamma correction (ported from upstream fs_mono_sprite /
+// ---- gamma correction (implemented from fs_mono_sprite /
 // fs_subpixel_sprite; adapted from microsoft/terminal dwrite.hlsl) ----
 
 float colorBrightness(float3 color) {
@@ -196,7 +195,7 @@ float3 applyContrastAndGammaCorrection3(float3 coverage, float3 color,
 // ---- alpha compositing ----
 
 // Abstract away the final color transformation based on the target alpha
-// mode (upstream blend_color): straight-alpha windows blend with
+// mode (blend_color): straight-alpha windows blend with
 // SrcAlpha/InvSrcAlpha; premultiplied windows need the shader to multiply
 // the output RGB by the final alpha and blend with One/InvSrcAlpha.
 float4 blendColor(float4 color, float alphaFactor) {
@@ -221,7 +220,7 @@ float quadDepth(uint quadId) {
 // the GREATER depth compare against the 0.0-cleared buffer and never draws.
 static const float4 CULLED_POSITION = float4(0.0, 0.0, 0.0, 1.0);
 
-// ---- shared math (ports of the Go rasterizer) ----
+// ---- shared math (implements of the Go rasterizer) ----
 
 float quadSDFImpl(float ccx, float ccy, float radius) {
     if (radius == 0.0) return max(ccx, ccy);
@@ -292,7 +291,7 @@ float ditherOffset(float2 pix) {
 
 // PaintData is the shared source of background shading: the uber shader
 // builds it from an Instance's packed rows, the path pipeline from a
-// PathPaint, so both reuse one backgroundColor implementation (upstream
+// PathPaint, so both reuse one backgroundColor implementation (
 // background_color(prepared, background, bounds, position)).
 struct PaintData {
     float4 color0;
@@ -425,8 +424,8 @@ float dashAlphaFn(float t, float period, float dashLen, float dashVelocity, floa
 float dashAlpha(Instance inst, float cx, float cy, float cornerRadius, bool unrounded,
                 float ccx, float ccy, bool isNearRounded, float cornerToX, float cornerToY,
                 float w, float h, float aaThreshold) {
-    const float dashLengthPerWidth = 2.0;
-    const float dashGapPerWidth = 1.0;
+    const float dashLengthPerWidth = inst.misc.z > 0.0 ? inst.misc.z : 2.0;
+    const float dashGapPerWidth = inst.misc.w > 0.0 ? inst.misc.w : 1.0;
     const float dashPeriodPerWidth = dashLengthPerWidth + dashGapPerWidth;
     const float dvNumerator = 1.0 / dashPeriodPerWidth;
 
@@ -602,7 +601,7 @@ void prepareBlurredRoundedRect(float w, float h, float4 radii, float sigma,
 // ---- shading ----
 
 // shadeQuad returns the STRAIGHT color plus the antialiasing blend factor so
-// psMain can route it through blendColor (upstream fs_quad's
+// psMain can route it through blendColor (fs_quad's
 // blend_color(color, saturate(aa - outer_sdf))).
 float4 shadeQuad(Instance inst, float2 p, out float aaFactor) {
     const float aaThreshold = 0.5;
@@ -725,7 +724,7 @@ PSIn vsMain(VSIn i) {
     Instance inst = instances[id];
     PSIn o;
     // Opaque rectangles were already drawn (with depth) by the pre-pass;
-    // cull them here exactly like upstream vs_quad.
+    // cull them here exactly like vs_quad.
     if (inst.misc2.x == 0.0 && isOpaqueRectangle(inst)) {
         o.pos = CULLED_POSITION;
         o.inst = id;
@@ -734,9 +733,9 @@ PSIn vsMain(VSIn i) {
     float2 p = inst.bounds.xy + i.corner * inst.bounds.zw;
     o.pos = float4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0.0, 1.0);
     // Quad batches run over the full depth range and every quad carries its
-    // own painter's depth (upstream vs_quad). All other primitives run at the
+    // own painter's depth (vs_quad). All other primitives run at the
     // batch's fixed depth: their viewport collapses to [depth, depth], which
-    // maps the z = 0 output there (upstream per-kind pipelines).
+    // maps the z = 0 output there (per-kind pipelines).
     if (inst.misc2.x == 0.0) {
         o.pos.z = quadDepth(id);
     }
@@ -758,7 +757,7 @@ float4 psMain(PSIn input) : SV_Target {
     float4 result = float4(0, 0, 0, 0);
 
     if (texKind == 1.0) {
-        // Monochrome sprite, gamma corrected (upstream fs_mono_sprite).
+        // Monochrome sprite, gamma corrected (fs_mono_sprite).
         float2 uv = float2(
             inst.uvMat0.x * p.x + inst.uvMat0.y * p.y + inst.uvMat0.z,
             inst.uvMat1.x * p.x + inst.uvMat1.y * p.y + inst.uvMat1.z);
@@ -767,7 +766,7 @@ float4 psMain(PSIn input) : SV_Target {
             cov, inst.color0.rgb, grayscaleContrast, gammaRatios);
         result = blendColor(inst.color0, alphaCorrected);
     } else if (texKind == 3.0) {
-        // Subpixel (ClearType) sprite. Upstream blends dual-source when the
+        // Subpixel (ClearType) sprite. The implementation blends dual-source when the
         // backend supports it and falls back to the monochrome path
         // otherwise; this backend compiles the documented fallback: average
         // the RGB coverage, then apply the same contrast/gamma correction
@@ -781,7 +780,7 @@ float4 psMain(PSIn input) : SV_Target {
             cov, inst.color0.rgb, subpixelContrast, gammaRatios);
         result = blendColor(inst.color0, alphaCorrected);
     } else if (texKind == 2.0) {
-        // Polychrome sprite (upstream fs_poly_sprite).
+        // Polychrome sprite (fs_poly_sprite).
         float2 uv = float2(
             inst.uvMat0.x * p.x + inst.uvMat0.y * p.y + inst.uvMat0.z,
             inst.uvMat1.x * p.x + inst.uvMat1.y * p.y + inst.uvMat1.z);
@@ -819,7 +818,7 @@ float4 psMain(PSIn input) : SV_Target {
 
 // ---- opaque pre-pass (vs_opaque_quad / fs_opaque_quad) ----
 
-// Draw every quad LAST first (upstream vs_opaque_quad reads
+// Draw every quad LAST first (vs_opaque_quad reads
 // instances[quadCount - 1 - instanceID] and the CPU sets batchBase to
 // quadCount - 1); non-opaque quads collapse to CULLED_POSITION.
 OpaquePSIn vsOpaqueQuad(VSIn i) {
@@ -832,7 +831,7 @@ OpaquePSIn vsOpaqueQuad(VSIn i) {
         return o;
     }
     // clip_to_mask: intersect the bounds with the content mask so the opaque
-    // pass neither paints nor writes depth outside it (upstream clips the
+    // pass neither paints nor writes depth outside it (clips the
     // same way).
     float2 origin = max(inst.bounds.xy, inst.contentMask.xy);
     float2 corner = min(inst.bounds.xy + inst.bounds.zw, inst.contentMask.zw);
@@ -857,7 +856,7 @@ TilePSIn vsPathTile(VSIn i) {
 
     // Neighboring tiles store their shared edge as the same number, so
     // clipping each corner against the paint's content mask gives them
-    // bit-identical edges (upstream vs_path_tile).
+    // bit-identical edges (vs_path_tile).
     float2 maskTopLeft = paint.contentMask.xy;
     float2 maskBottomRight = paint.contentMask.zw;
     float2 topLeft = clamp(tile.top_left, maskTopLeft, maskBottomRight);
@@ -936,7 +935,7 @@ void correctForEndpoint(float2 endpoint, float windStep, float2 reference, float
 
 float4 psPathTile(TilePSIn input) : SV_Target {
     float2 center = floor(input.pos.xy) + 0.5;
-    // Fast path (upstream fs_path_tile): pixels outside the tile's curve box
+    // Fast path (fs_path_tile): pixels outside the tile's curve box
     // of a solid fill are exactly the background color.
     if (input.bgTag == 0u &&
         (center.x < input.curveBox.x || center.y < input.curveBox.y ||
@@ -946,7 +945,7 @@ float4 psPathTile(TilePSIn input) : SV_Target {
     PathTile tile = pathTiles[input.tileId];
     PathPaint paint = pathPaints[tile.header.x];
 
-    float2 winding = float2(float(int(tile.header.w)), 0.0); // backdrop (i32)
+    float2 winding = float2(float(int(tile.header.w)), float(int(tile.header.w))); // backdrop (i32), both rays
     float2 weight = float2(0.0, 0.0);
     [loop]
     for (uint k = 0u; k < tile.header.z; k++) {

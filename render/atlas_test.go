@@ -7,7 +7,7 @@ import (
 )
 
 // TestAtlasLRUEviction verifies the access-clock LRU: RemoveLRU evicts the
-// least recently used keys first, and hits refresh recency (upstream
+// least recently used keys first, and hits refresh recency (
 // eviction model: renderers prune entries the recent scenes no longer
 // reference).
 func TestAtlasLRUEviction(t *testing.T) {
@@ -40,7 +40,7 @@ func TestAtlasLRUEviction(t *testing.T) {
 
 // TestAtlasPruneTextures verifies whole-page pruning: pages whose keys are
 // all stale are dropped, survivors are remapped and re-marked dirty (the
-// upstream renderers' texture eviction).
+// the renderers' texture eviction).
 func TestAtlasPruneTextures(t *testing.T) {
 	a := NewAtlas()
 	build := func() (TileContent, error) {

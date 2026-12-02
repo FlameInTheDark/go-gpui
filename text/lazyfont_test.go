@@ -23,7 +23,7 @@ const (
 	fixtureDejaVuFamily = "DejaVu Sans"
 )
 
-// copyFixture copies a font into dir under a walkable .ttf name.
+// copyFixture copies a font into dir under a walkable.ttf name.
 func copyFixture(t *testing.T, src, dir, name string) string {
 	t.Helper()
 	in, err := os.Open(src)

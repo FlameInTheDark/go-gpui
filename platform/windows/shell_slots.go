@@ -16,34 +16,34 @@
 // (wine-mirror/wine include/shobjidl.idl lines 2900-3200 and the
 // .NET Framework FileDialogNative.cs interop agree method-for-method):
 //
-//	IFileDialog   <- IModalWindow (Show) <- IUnknown:
-//	  0 QueryInterface, 1 AddRef, 2 Release,
-//	  3 Show,                                    (IModalWindow)
-//	  4 SetFileTypes, 5 SetFileTypeIndex, 6 GetFileTypeIndex,
-//	  7 Advise, 8 Unadvise,
-//	  9 SetOptions, 10 GetOptions,
-//	  11 SetDefaultFolder, 12 SetFolder, 13 GetFolder,
-//	  14 GetCurrentSelection,
-//	  15 SetFileName, 16 GetFileName,
-//	  17 SetTitle, 18 SetOkButtonLabel, 19 SetFileNameLabel,
-//	  20 GetResult, 21 AddPlace, 22 SetDefaultExtension,
-//	  23 Close, 24 SetClientGuid, 25 ClearClientData, 26 SetFilter.
-//	  (There is no GetOkButtonLabel on IFileDialog - only Set; a
-//	  vtable built from the MSDN documentation sidebar instead of the
-//	  declaration order puts it there and shifts GetResult to 22,
-//	  which actually calls SetDefaultExtension - the dialog then shows
-//	  fine but every result query silently no-ops.)
+//	IFileDialog <- IModalWindow (Show) <- IUnknown:
+//	 0 QueryInterface, 1 AddRef, 2 Release,
+//	 3 Show, (IModalWindow)
+//	 4 SetFileTypes, 5 SetFileTypeIndex, 6 GetFileTypeIndex,
+//	 7 Advise, 8 Unadvise,
+//	 9 SetOptions, 10 GetOptions,
+//	 11 SetDefaultFolder, 12 SetFolder, 13 GetFolder,
+//	 14 GetCurrentSelection,
+//	 15 SetFileName, 16 GetFileName,
+//	 17 SetTitle, 18 SetOkButtonLabel, 19 SetFileNameLabel,
+//	 20 GetResult, 21 AddPlace, 22 SetDefaultExtension,
+//	 23 Close, 24 SetClientGuid, 25 ClearClientData, 26 SetFilter.
+//	 (There is no GetOkButtonLabel on IFileDialog - only Set; a
+//	 vtable built from the MSDN documentation sidebar instead of the
+//	 declaration order puts it there and shifts GetResult to 22,
+//	 which actually calls SetDefaultExtension - the dialog then shows
+//	 fine but every result query silently no-ops.)
 //
-//	IFileOpenDialog  adds 27 GetResults, 28 GetSelectedItems.
-//	IFileSaveDialog  adds 27 SetSaveAsItem, 28 SetProperties,
-//	                 29 SetCollectedProperties, 30 GetProperties,
-//	                 31 ApplyProperties.
+//	IFileOpenDialog adds 27 GetResults, 28 GetSelectedItems.
+//	IFileSaveDialog adds 27 SetSaveAsItem, 28 SetProperties,
+//	 29 SetCollectedProperties, 30 GetProperties,
+//	 31 ApplyProperties.
 //
 //	IShellItem: 3 BindToHandler, 4 GetParent, 5 GetDisplayName,
-//	            6 GetAttributes, 7 Compare.
+//	 6 GetAttributes, 7 Compare.
 //	IShellItemArray: 3 BindToHandler, 4 GetPropertyStore,
-//	            5 GetPropertyDescriptionList, 6 GetAttributes,
-//	            7 GetCount, 8 GetItemAt, 9 EnumItems.
+//	 5 GetPropertyDescriptionList, 6 GetAttributes,
+//	 7 GetCount, 8 GetItemAt, 9 EnumItems.
 package windows
 
 // iFileDialogVTable is IFileDialog's method order (IUnknown 0-2,
@@ -125,18 +125,18 @@ var iShellItemArrayVTable = []string{
 // verified against the tables above by TestShellVTableSlots
 // (shell_slots_test.go).
 const (
-	slotDlgShow         = 3  // IFileDialog::Show
-	slotDlgSetFileTypes = 4  // IFileDialog::SetFileTypes
-	slotDlgSetOptions   = 9  // IFileDialog::SetOptions
-	slotDlgSetFileName  = 15 // IFileDialog::SetFileName (save-dialog initial name)
-	slotDlgSetTitle     = 17 // IFileDialog::SetTitle
-	slotDlgGetResult    = 20 // IFileDialog::GetResult (single selection)
+	slotDlgShow         = 3  // IFileDialog.Show
+	slotDlgSetFileTypes = 4  // IFileDialog.SetFileTypes
+	slotDlgSetOptions   = 9  // IFileDialog.SetOptions
+	slotDlgSetFileName  = 15 // IFileDialog.SetFileName (save-dialog initial name)
+	slotDlgSetTitle     = 17 // IFileDialog.SetTitle
+	slotDlgGetResult    = 20 // IFileDialog.GetResult (single selection)
 
-	slotOpenGetResults       = 27 // IFileOpenDialog::GetResults (multi selection)
-	slotOpenGetSelectedItems = 28 // IFileOpenDialog::GetSelectedItems (unused)
+	slotOpenGetResults       = 27 // IFileOpenDialog.GetResults (multi selection)
+	slotOpenGetSelectedItems = 28 // IFileOpenDialog.GetSelectedItems (unused)
 
-	slotShellItemGetDisplayName = 5 // IShellItem::GetDisplayName
+	slotShellItemGetDisplayName = 5 // IShellItem.GetDisplayName
 
-	slotShellItemArrayGetCount  = 7 // IShellItemArray::GetCount
-	slotShellItemArrayGetItemAt = 8 // IShellItemArray::GetItemAt
+	slotShellItemArrayGetCount  = 7 // IShellItemArray.GetCount
+	slotShellItemArrayGetItemAt = 8 // IShellItemArray.GetItemAt
 )
