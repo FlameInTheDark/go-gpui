@@ -2,7 +2,7 @@
 
 go-gpui is a pure-Go desktop UI toolkit for building interfaces from Go functions, flexbox containers and event handlers. No cgo required.
 
-**Requires Go 1.23+.** Native windows run on Windows (Direct3D 11 with a software fallback) and Linux (X11 or Wayland, software rendering). A headless backend is available for tests. The toolkit focuses on the rendering, layout and event primitives that applications build on; ready-made controls live in `go-gpui-kit`.
+**Requires Go 1.27+.** Native windows run on Windows (Direct3D 11 with a software fallback) and Linux (X11 or Wayland, software rendering). A headless backend is available for tests. The toolkit focuses on the rendering, layout and event primitives that applications build on; ready-made controls live in `go-gpui-kit`.
 
 ## Quick start
 

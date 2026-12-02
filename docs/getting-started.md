@@ -5,7 +5,7 @@ to a typed view with state and events.
 
 ## Requirements
 
-- Go 1.23 or newer.
+- Go 1.27 or newer.
 - Windows 10 or newer, or a Linux desktop with X11 or Wayland.
 - No C compiler and no cgo. The Windows backend talks to Win32 and Direct3D 11
   directly; Linux backends speak the X11 and Wayland wire protocols.

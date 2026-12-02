@@ -78,7 +78,7 @@ run commands from inside the module you are changing.
 
 ## Compatibility
 
-- Go 1.23 or newer is required.
+- Go 1.27 or newer is required.
 - Windows and Linux have native backends; other systems can use the headless
   backend.
 - The public API is the exported identifiers of the module's packages.
