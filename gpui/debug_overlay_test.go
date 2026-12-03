@@ -32,11 +32,15 @@ func TestDebugOverlayPaintsStats(t *testing.T) {
 	if len(lines) == 0 {
 		t.Fatal("no debug summary lines")
 	}
+	summary := strings.Join(lines, "\n")
 	if !strings.Contains(lines[0], "fps") {
 		t.Fatalf("summary line 0 = %q, want fps", lines[0])
 	}
-	if !strings.Contains(lines[2], "quads") {
-		t.Fatalf("summary line 2 = %q, want quads", lines[2])
+	if !strings.Contains(summary, "renderer software (headless)") {
+		t.Fatalf("summary = %q, want the headless renderer", summary)
+	}
+	if !strings.Contains(summary, "quads") {
+		t.Fatalf("summary = %q, want quads", summary)
 	}
 
 	// Disabling removes the HUD text.

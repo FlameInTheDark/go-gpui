@@ -320,8 +320,8 @@ Images and glyphs are scaled by the backend from their logical bounds.
   is not.
 - `w.PaintLayer()` is not free. Use layers for genuine overlays, not for every
   card.
-- The debug overlay (`w.SetDebugOverlay(true)`) shows primitive counts and
-  frame timings; see [Performance](performance.md).
+- The debug overlay (`w.SetDebugOverlay(true)`) shows the active renderer,
+  primitive counts and frame timings; see [Performance](performance.md).
 
 ## Next steps
 

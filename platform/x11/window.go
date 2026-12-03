@@ -1,18 +1,22 @@
+//go:build linux || freebsd || openbsd || netbsd
+
 package x11
 
 import (
 	"encoding/binary"
 	"os"
+	"strings"
 
 	"github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/geometry"
 	"github.com/FlameInTheDark/go-gpui/keymap"
 	"github.com/FlameInTheDark/go-gpui/platform"
 	"github.com/FlameInTheDark/go-gpui/platform/internal/software"
+	"github.com/FlameInTheDark/go-gpui/platform/internal/vulkan"
 	"github.com/FlameInTheDark/go-gpui/render"
 )
 
-// Window is an X11 platform window presenting scenes via PutImage.
+// Window is an X11 platform window presenting scenes via Vulkan or PutImage.
 type Window struct {
 	platform    *Platform
 	xid         uint32
@@ -30,6 +34,16 @@ type Window struct {
 	framebuffer software.Framebuffer
 	bgra        []byte
 	input       platform.InputHandler
+
+	// GPU presentation (Vulkan). A failed creation or a device error
+	// permanently falls back to the software path.
+	gpu          *vulkan.Renderer
+	gpuTried     bool
+	lastScene    *render.Scene
+	sceneVersion uint64
+	// softVersion is the scene version last rasterized by the software
+	// path, so expose events re-upload instead of re-rasterizing.
+	softVersion uint64
 }
 
 func (w *Window) SetTitle(title string) {
@@ -71,15 +85,65 @@ func (w *Window) Hide()              { w.visible = false }
 func (w *Window) Close() {
 	if !w.closed {
 		w.closed = true
+		if w.gpu != nil {
+			w.gpu.Close()
+			w.gpu = nil
+		}
 		w.callbacks.OnClose()
 		_ = w.platform.conn.DestroyWindow(w.xid)
 	}
 }
 
-// Draw rasterizes and presents the scene.
+// Draw renders the scene with the GPU when available, else with the software
+// rasterizer, and presents it.
 func (w *Window) Draw(scene *render.Scene) {
+	if w.closed {
+		return
+	}
+	w.lastScene = scene
+	w.sceneVersion++
+	w.paint()
+}
+
+// paint renders the latest scene and presents it. Expose events call it via
+// present without building a new scene: the GPU path redraws the recorded
+// frame, the software path re-uploads the cached BGRA pixels.
+func (w *Window) paint() {
 	dev := geometry.SizeToDevicePixels(w.size, w.scale)
-	img := w.framebuffer.Draw(scene, w.atlas, int(dev.Width.AsI32()), int(dev.Height.AsI32()))
+	width := int(dev.Width.AsI32())
+	height := int(dev.Height.AsI32())
+	if w.lastScene == nil || width <= 0 || height <= 0 {
+		return
+	}
+	if !w.gpuTried {
+		w.gpuTried = true
+		if !gpuRendererDisabled() {
+			gpu, err := vulkan.NewRenderer(uintptr(w.xid), width, height)
+			if err != nil {
+				os.Stderr.WriteString("go-gpui: Vulkan unavailable (" + err.Error() + "); using software rendering\n")
+			} else if w.closed {
+				gpu.Close()
+				return
+			} else {
+				w.gpu = gpu
+			}
+		}
+	}
+	if w.gpu != nil {
+		if err := w.gpu.Render(w.lastScene, w.sceneVersion, w.atlas, width, height); err != nil {
+			os.Stderr.WriteString("go-gpui: Vulkan rendering failed (" + err.Error() + "); using software rendering\n")
+			w.gpu.Close()
+			w.gpu = nil
+		} else {
+			w.dirty = false
+			return
+		}
+	}
+	if w.softVersion == w.sceneVersion && w.lastImage != nil {
+		w.presentSoftware()
+		return
+	}
+	img := w.framebuffer.Draw(w.lastScene, w.atlas, width, height)
 	w.lastImage = img
 	// Expose events can re-upload this frame without repacking its pixels.
 	if cap(w.bgra) < len(img.Pixels) {
@@ -91,13 +155,44 @@ func (w *Window) Draw(scene *render.Scene) {
 		v := binary.LittleEndian.Uint32(img.Pixels[i:])
 		binary.LittleEndian.PutUint32(w.bgra[i:], v<<16|v&0xFF00FF00|(v>>16)&0x000000FF)
 	}
+	w.softVersion = w.sceneVersion
 	w.dirty = true
-	w.present()
+	w.presentSoftware()
 }
 
-// present uploads the frame via PutImage (X expects BGRA byte order).
+// RendererInfo reports the active presentation path for the debug overlay.
+func (w *Window) RendererInfo() string {
+	if w.gpu != nil {
+		return "Vulkan (X11)"
+	}
+	if w.gpuTried {
+		return "software (X11)"
+	}
+	return "pending (X11)"
+}
+
+// gpuRendererDisabled reports GPUI_RENDERER=software/cpu/gdi/none/off.
+func gpuRendererDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GPUI_RENDERER"))) {
+	case "software", "cpu", "gdi", "none", "off", "0":
+		return true
+	}
+	return false
+}
+
+// present is called for dirty windows (expose events) and re-presents the
+// last scene.
 func (w *Window) present() {
-	if w.lastImage == nil || w.closed {
+	if w.closed {
+		return
+	}
+	w.paint()
+}
+
+// presentSoftware uploads the cached frame via PutImage (X expects BGRA byte
+// order).
+func (w *Window) presentSoftware() {
+	if w.lastImage == nil || w.closed || w.gpu != nil {
 		return
 	}
 	img := w.lastImage

@@ -560,6 +560,17 @@ type PlatformWindow interface {
 	ToggleMaximize()
 }
 
+// WindowRenderer is an optional capability of [PlatformWindow] implementations
+// that can describe the presentation path they are using at the moment. The
+// debug overlay reports it; backends without it show "unknown".
+type WindowRenderer interface {
+	// RendererInfo returns a short human-readable name for the active
+	// presentation path, such as "Vulkan (X11)", "Direct3D 11 (Win32)" or
+	// "software (wl_shm)". It may change during the window's lifetime when a
+	// GPU path fails and the backend falls back to software.
+	RendererInfo() string
+}
+
 // MouseCursorStyle selects a system cursor shape (
 // CursorStyle; only the shapes this implementation currently routes are listed).
 type MouseCursorStyle uint8

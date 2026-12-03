@@ -24,7 +24,8 @@ application := gpui.NewApplication(backend)
 | OS | Backend |
 | --- | --- |
 | Windows | Win32 message loop, Direct3D 11 presentation with a software fallback. |
-| Linux, BSD | X11 when `$DISPLAY` is set; native Wayland when only `$WAYLAND_DISPLAY` is set. |
+| Linux | X11 when `$DISPLAY` is set, presenting through Vulkan when the loader and a driver are available (software fallback); native Wayland when only `$WAYLAND_DISPLAY` is set, with the same Vulkan path and a `wl_shm` software fallback. |
+| BSD | X11 when `$DISPLAY` is set, presenting with the software rasterizer. The Wayland backend and the Vulkan renderer are Linux-only. |
 | Other | Returns an error; use the headless backend. |
 
 The headless backend renders to an in-memory image and delivers synthetic
@@ -39,8 +40,11 @@ Tests use it to assert pixels and exercise the real dispatch path. See
 [Testing](testing.md).
 
 If you need a specific platform value, the backends are ordinary packages:
-`platform/windows`, `platform/x11` and `platform/wayland`. Most programs should
-not import them directly.
+`platform/windows`, `platform/x11` and `platform/wayland` (Linux only). Most
+programs should not import them directly. The Wayland backend loads
+`libwayland-client.so.0`
+at runtime; it ships with every Wayland desktop, so no development package is
+needed to build or run.
 
 ## Window options
 
@@ -333,14 +337,14 @@ and wrong for testing a real worker-to-UI handoff.
 
 ## Environment variables
 
-The Windows backend reads a few variables for diagnosis and tuning:
+The Windows, X11 and Wayland backends read a few variables for diagnosis and tuning:
 
 | Variable | Effect |
 | --- | --- |
-| `GPUI_RENDERER` | `auto`, `hardware`, `warp` or `gdi`. `gdi` forces software. |
-| `GPUI_VSYNC` | `0` presents immediately instead of waiting for vblank. |
+| `GPUI_RENDERER` | Windows: `auto`, `hardware`, `warp` or `gdi` (`gdi` forces software). Linux X11 and Wayland: `auto`/`vulkan`/`hardware` try Vulkan, `software`/`cpu`/`off` force the software path. |
+| `GPUI_VSYNC` | `0` presents immediately instead of waiting for vblank (D3D11 and Vulkan). |
 | `GPUI_DEBUG` | Logs the selected renderer and enables frame diagnostics in examples. |
-| `GPUI_FONTS_GAMMA` | Font gamma used by the D3D11 text path. |
+| `GPUI_FONTS_GAMMA` | Font gamma used by the D3D11 and Vulkan text paths. |
 | `GPUI_FONTS_GRAYSCALE_CONTRAST` | Grayscale text contrast. |
 | `GPUI_FONTS_SUBPIXEL_CONTRAST` | Subpixel text contrast. |
 
@@ -358,6 +362,9 @@ are small but strict about threading:
 - `PlatformWindow.Draw(scene)` presents a finished `render.Scene`.
 - `RequestFrame` asks the backend for a frame; input and timer callbacks
   re-enter the window through the callbacks supplied at creation.
+- Optionally implement `platform.WindowRenderer` (`RendererInfo() string`) so
+  the debug overlay can name the presentation path in use, for example
+  `"Vulkan (X11)"` or `"software (GDI)"`.
 
 The headless backend is the reference implementation for a minimal host. The
 Win32 backend shows the full presentation path: Direct3D 11 with a software

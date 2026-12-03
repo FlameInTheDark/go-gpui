@@ -48,10 +48,11 @@ go tool pprof -top -sample_index=alloc_objects mem.out
 w.SetDebugOverlay(true)
 ```
 
-or launch an example with `--debug` / `GPUI_DEBUG=1`. The overlay paints frame
-time, rolling FPS, element count and primitive counts above the UI. It is the
-fastest way to answer:
+or launch an example with `--debug` / `GPUI_DEBUG=1`. The overlay paints the
+active presentation path, frame time, rolling FPS, element count and primitive
+counts above the UI. It is the fastest way to answer:
 
+- Which renderer is presenting (Vulkan, Direct3D 11, software)?
 - Is the window drawing at all when idle?
 - Did the last change increase quads or sprites?
 - Is the frame time spiky or steady?
@@ -125,8 +126,15 @@ when the GPU path is unavailable. `GPUI_RENDERER=gdi` forces software, which is
 useful for diagnosing a driver problem but not for performance. `GPUI_VSYNC=0`
 presents without waiting for vblank; use it only for measurement.
 
-On Linux the software renderer and the display server dominate. A compositor
-that copies every frame costs more than the scene itself.
+On X11 the choice is automatic too: Vulkan presents the frame when the loader
+and a driver are available, and a `PutImage` blit takes over otherwise.
+`GPUI_RENDERER=software` forces the blit path, and `GPUI_VSYNC=0` disables the
+FIFO present mode there as well.
+
+On Wayland the choice is automatic in the same way: Vulkan presents the frame
+when the loader and a driver are available, and `wl_shm` software buffers take
+over otherwise. `GPUI_RENDERER=software` forces the shared-memory path, and
+`GPUI_VSYNC=0` disables the FIFO present mode there as well.
 
 ## Lists and large content
 

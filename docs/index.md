@@ -48,8 +48,8 @@ A go-gpui program has three layers.
    from scratch rather than diffing it.
 3. **Window and platform.** The window runs layout, paint and input dispatch on
    the UI goroutine, then hands a `render.Scene` to the platform backend
-   (Direct3D 11 on Windows, a software rasterizer on Linux, or the headless
-   backend in tests).
+   (Direct3D 11 on Windows, Vulkan or a software rasterizer on X11 and Wayland,
+   or the headless backend in tests).
 
 ```go
 package main

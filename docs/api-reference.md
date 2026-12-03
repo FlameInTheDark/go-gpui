@@ -265,7 +265,7 @@ forwarder.
 
 | Group | Exported | Guide |
 | --- | --- | --- |
-| Backends | `Platform`, `PlatformWindow`, `EventLoopBackend`, `Input`, `InputHandler`, `TextSystem` | [Platforms](platform.md#writing-a-backend) |
+| Backends | `Platform`, `PlatformWindow`, `WindowRenderer`, `EventLoopBackend`, `Input`, `InputHandler`, `TextSystem` | [Platforms](platform.md#writing-a-backend) |
 | Options | `WindowOptions`, `WindowBounds`, `WindowedBounds`, `WindowBoundsKind`, `WindowKind`, `WindowDecorations`, `WindowBackgroundAppearance`, `WindowCallbacks`, `TitlebarOptions` | [Platforms](platform.md#window-options) |
 | Monitors | `Display` | [Platforms](platform.md#displays-and-scale) |
 | Input | `MouseDownEvent`, `MouseUpEvent`, `MouseMoveEvent`, `MouseExitEvent`, `ScrollEvent`, `ScrollDelta`, `KeyDownEvent`, `KeyUpEvent`, `ModifiersChangedEvent`, `CompositionEvent`, `FileDropEvent`, `TouchEvent`, `TouchDragEvent`, `PinchEvent`, `LongPressEvent`, `BackGestureEvent` | [Events](events.md) |

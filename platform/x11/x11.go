@@ -1,3 +1,5 @@
+//go:build linux || freebsd || openbsd || netbsd
+
 // Package x11 provides a pure-Go X11 platform backend: a from-scratch X11
 // protocol client (no libxcb/xlib bindings) implementing the window,
 // input and PutImage-present surface gpui needs. Rendering goes through

@@ -1,3 +1,5 @@
+//go:build linux || freebsd || openbsd || netbsd
+
 // Command x11shot captures the X11 root screen (or a region of it) to a
 // PNG file. It is a debugging aid for verifying interactive windows under
 // Xvfb:

@@ -337,6 +337,17 @@ func (w *Window) Close() {
 	}
 }
 
+// RendererInfo reports the active presentation path for the debug overlay.
+func (w *Window) RendererInfo() string {
+	if w.gpu != nil {
+		return "Direct3D 11 (Win32)"
+	}
+	if w.gpuTried {
+		return "software (GDI)"
+	}
+	return "pending (Win32)"
+}
+
 // Draw records the scene for the next paint and presents it now.
 //
 // WM_PAINT is a low-priority message: Windows synthesizes it only when the

@@ -1,4 +1,4 @@
-//go:build verifyshot
+//go:build verifyshot && (linux || freebsd || openbsd || netbsd)
 
 // Temporary tool: connect to $DISPLAY, capture the root window via GetImage
 // (opcode 73) and report color statistics. Run with:

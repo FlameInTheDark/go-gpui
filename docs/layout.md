@@ -370,7 +370,8 @@ influence the measured size.
 
 ## Debugging layout
 
-The debug overlay shows frame statistics and per-frame primitive counts:
+The debug overlay shows the active renderer, frame statistics and per-frame
+primitive counts:
 
 ```go
 w.SetDebugOverlay(true)

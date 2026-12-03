@@ -1,3 +1,5 @@
+//go:build linux || freebsd || openbsd || netbsd
+
 // Command x11live drives a live go-gpui window under Xvfb: finds the
 // window, sends synthetic clicks/keys, and captures screenshots so scripts
 // can verify that interactive windows really respond to input.

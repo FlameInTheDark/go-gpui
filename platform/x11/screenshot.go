@@ -1,3 +1,5 @@
+//go:build linux || freebsd || openbsd || netbsd
+
 package x11
 
 import (

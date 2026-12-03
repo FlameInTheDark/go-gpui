@@ -249,7 +249,7 @@ type Window struct {
 	a11yStack []int
 
 	// debugOverlay paints frame statistics above everything when enabled
-	// (SetDebugOverlay / GPUI_DEBUG=1); debugFrames is the rolling window.
+	// with SetDebugOverlay; debugFrames is the rolling window.
 	debugOverlay    bool
 	debugFrames     []debugFrameStats
 	debugFrameStart time.Time

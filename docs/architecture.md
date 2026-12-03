@@ -10,7 +10,7 @@ this document goes one level down.
 your app            elements/style/layout        gpui                  render                     platform
 -----------         -----------------------      ----                  ------                     --------
 taskList state  ->  Div/Text/List element tree  Window draw cycle  -> Scene (quads, sprites,   auto -> win32 + D3D11
-(update+notify)     (flexbox layout engine)      (prepaint/paint)      paths, shadows)            backend  x11 / wayland blit
+(update+notify)     (flexbox layout engine)      (prepaint/paint)      paths, shadows)            backend  x11 / wayland Vulkan
                                                                                         |
                                                                                    Rasterizer (CPU)  <- headless + fallback
 ```
@@ -46,7 +46,7 @@ layout/text/raster caches make that affordable. Nothing diffs trees.
 | `render` | The scene graph and everything that turns it into pixels: sprite atlas, path builder, GPU instance builder, the software rasterizer, shadows and gradient math. |
 | `platform` | Backend contracts: events, window options, cursors, notifications, file dialogs; `auto` picks the OS backend. |
 | `platform/windows` | win32 + Direct3D 11, pure `syscall` COM — no cgo. |
-| `platform/x11`, `platform/wayland` | Raw wire-protocol clients (no libxcb/libwayland). |
+| `platform/x11`, `platform/wayland` | X11 wire-protocol client (no libxcb); Wayland client over libwayland loaded with purego. |
 | `platform/headless` | Offscreen backend for tests and PNG snapshots. |
 | `keymap`, `action` | Keystrokes, modifiers, multi-stroke bindings, action registry. |
 | `spring` | Analytic spring integrator for animations. |
@@ -108,7 +108,7 @@ Pure Go, end to end:
 - The atlas prunes stale pages and caps its texture count; dirty
   regions upload to the GPU incrementally.
 
-## Rendering: one shader math, two backends
+## Rendering: one shader math, three backends
 
 `render.Scene` is backend-independent: an ordered list of quads
 (SDF-rounded, borders, gradients, shadows), monochrome/polychrome
@@ -124,10 +124,21 @@ sprite references, and path/curve/paint buffers.
   with DWM). A device loss (driver reset) is detected through the
   device-removed reason; the renderer is recreated once, then the
   window falls back to software permanently.
+- **Vulkan** (`platform/internal/vulkan`) — a pure-Go binding: `purego`
+  loads `libvulkan.so.1` and calls the entry points directly, with no
+  cgo. The same HLSL source is compiled to SPIR-V with glslang's HLSL
+  frontend, so the GPU backends share one shader math. On Linux, X11
+  windows use `VK_KHR_xlib_surface` and Wayland windows
+  `VK_KHR_wayland_surface`; frame constants live in a dynamic
+  uniform buffer, instance lists in storage buffers, and the sprite
+  atlas in one `R8` and two `RGBA8` texture arrays uploaded from shared
+  staging memory. A missing loader, driver or surface is reported once
+  and the window falls back to software permanently.
 - **Software rasterizer** (`render/`) — the same shader math as a
-  per-pixel CPU implementation. It backs the Linux backends, the
-  headless platform and the Windows GDI fallback, with flat-fill fast
-  paths and reused frame buffers.
+  per-pixel CPU implementation. It backs the headless platform, the
+  Windows GDI fallback, and the X11 and Wayland fallbacks when Vulkan is
+  unavailable, with flat-fill fast paths and reused frame
+  buffers.
 
 DPI: layout, hit-testing and mouse input live in logical pixels;
 present lives in physical pixels; `Window.ScaleFactor()` converts.
@@ -139,16 +150,20 @@ across monitors.
 - **windows** — win32 window + message pump; D3D11 present; CSD
   (custom title bar) via `WM_NCCALCSIZE`; native file dialogs through
   `IFileOpenDialog` COM.
-- **x11** — a hand-rolled X11 wire client: handshake, window, SHM
-  PutImage blit; `cmd/x11shot`/`cmd/x11live` use `GetImage` and XTEST
-  for CI screenshots and synthetic input.
-- **wayland** — a raw Wayland client speaking the wire protocol (no
-  libwayland): xdg-shell + wl_shm.
+- **x11** — a hand-rolled X11 wire client: handshake, window, Vulkan
+  present when a driver is available, SHM PutImage blit otherwise;
+  `cmd/x11shot`/`cmd/x11live` use `GetImage` and XTEST for CI
+  screenshots and synthetic input.
+- **wayland** — a Linux-only libwayland-client client loaded through
+  `purego` (xdg-shell + wl_shm): Vulkan present through
+  `VK_KHR_wayland_surface` when the loader and a driver are available,
+  `wl_shm` buffers otherwise.
 - **headless** — renders to memory, dispatches synthetic input; the
   window tests and `--headless` example smoke modes use it.
 
 Platform features are not at parity with each other.
-The Go runtime has no native macOS backend. Linux presentation is software;
+The Go runtime has no native macOS backend. Linux presentation runs through
+Vulkan on X11 and Wayland when a driver is available, with a software fallback;
 the Windows backend can use Direct3D 11. Features such as native file
 dialogs, close vetoes, and IME vary by backend. The framework provides an
 accessibility tree, which is separate from exposing it to OS assistive tools.
@@ -165,8 +180,8 @@ Where the frame budget goes and what the framework does about it:
 - **Presentation** — input floods coalesce into one GPU frame per
   paint; the post-dispatch redraw is skipped when the effect flush
   already drew.
-- The debug overlay (`SetDebugOverlay(true)` or `GPUI_DEBUG=1`) shows FPS,
-  frame times and per-frame primitive counts.
+- The debug overlay (`SetDebugOverlay(true)`, or `--debug` in the examples)
+  shows the active renderer, FPS, frame times and per-frame primitive counts.
 
 See [Performance and profiling](performance.md) for repeatable benchmarks,
 measured results, and the next hotspots to investigate.

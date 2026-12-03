@@ -6,14 +6,14 @@ import (
 
 	gc "github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/geometry"
+	"github.com/FlameInTheDark/go-gpui/platform"
 	"github.com/FlameInTheDark/go-gpui/style"
 	"github.com/FlameInTheDark/go-gpui/text"
 )
 
-// Debug overlay (the editor's dev overlay / debug HUD — not implemented
-// this implementation as a library feature, but the frame statistics this records
-// mirror the profiler's counters). Enable with
-// SetDebugOverlay(true) or the GPUI_DEBUG=1 environment variable.
+// Debug overlay (the dev overlay / debug HUD). Enable it with
+// SetDebugOverlay(true); the example programs wire --debug / GPUI_DEBUG=1 to
+// that call. The frame statistics this records mirror the profiler's counters.
 
 // debugFrameStats carries one frame's measurements.
 type debugFrameStats struct {
@@ -114,11 +114,26 @@ func (w *Window) debugSummaryLines() []string {
 	last := w.debugFrames[n-1]
 	return []string{
 		fmt.Sprintf("frame %d  %.1f fps (avg %.1fms, max %.1fms)", last.frame, fps, float64(avg)/1e6, float64(maxFrame)/1e6),
+		fmt.Sprintf("renderer %s", w.rendererInfo()),
 		fmt.Sprintf("frame time %.2fms", float64(last.duration)/1e6),
 		fmt.Sprintf("quads %d  paths %d  shadows %d  underlines %d", last.quads, last.paths, last.shadows, last.underlines),
 		fmt.Sprintf("sprites mono %d  poly %d  subpixel %d", last.monoSprites, last.polySprites, last.subSprites),
 		fmt.Sprintf("hitboxes %d  elements %d  deferred %d", last.hitboxes, last.elements, last.deferredDraw),
 	}
+}
+
+// rendererInfo reports the platform window's active presentation path, or
+// "unknown" when the backend does not expose one.
+func (w *Window) rendererInfo() string {
+	if w.plat == nil {
+		return "unknown"
+	}
+	if r, ok := w.plat.(platform.WindowRenderer); ok {
+		if info := r.RendererInfo(); info != "" {
+			return info
+		}
+	}
+	return "unknown"
 }
 
 // debugOverlayElement paints the statistics HUD in a corner.
@@ -220,6 +235,6 @@ func (w *Window) paintDebugOverlay() {
 	close()
 }
 
-// DebugSummaryLines exposes the HUD's summary lines (test/read-only
-// access to the frame statistics).
+// DebugSummaryLines exposes the HUD's summary lines (test/read-only access
+// to the frame statistics and the active renderer).
 func (w *Window) DebugSummaryLines() []string { return w.debugSummaryLines() }

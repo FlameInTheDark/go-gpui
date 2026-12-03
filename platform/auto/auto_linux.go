@@ -1,4 +1,4 @@
-//go:build linux || freebsd || openbsd || netbsd
+//go:build linux
 
 package auto
 
@@ -11,9 +11,9 @@ import (
 	"github.com/FlameInTheDark/go-gpui/platform/x11"
 )
 
-// New returns the native Unix platform. X11 is preferred (XWayland covers
-// Wayland desktops); a Wayland-only session falls back to the native
-// Wayland backend.
+// New returns the native Linux platform. X11 is preferred (XWayland covers
+// Wayland desktops); a Wayland-only session falls back to the native Wayland
+// backend.
 func New() (platform.Platform, error) {
 	if os.Getenv("DISPLAY") != "" {
 		return x11.NewPlatform()

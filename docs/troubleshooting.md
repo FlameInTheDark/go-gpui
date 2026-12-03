@@ -23,6 +23,13 @@ or a remote session without X forwarding has neither. Use `--headless` in the
 examples, or the headless backend in your own program, to verify the UI without
 a display.
 
+### Wayland: `wayland: load libwayland-client.so.0`
+
+The Wayland backend loads the client library at runtime through `purego`.
+Install the Wayland client runtime (for example `libwayland-client0` on
+Debian/Ubuntu or `wayland` on Arch), or run with `$DISPLAY` set so `auto.New`
+picks the X11 backend.
+
 ### The window flashes and closes
 
 The last window closing ends `Application.Run`. If an event handler closes the
@@ -287,7 +294,8 @@ Stop rescheduling when `motion.MotionSample.IsActive` is false. The debug overla
 
 Check `scene.Empty()` in a test or with `--scene`. If the scene has primitives
 but the window is blank, the issue is presentation: force the software renderer
-with `GPUI_RENDERER=gdi` on Windows, or try `GPUI_VSYNC=0`. If the scene is
+with `GPUI_RENDERER=gdi` on Windows or `GPUI_RENDERER=software` on X11, or try
+`GPUI_VSYNC=0`. If the scene is
 empty, the render function returned `nil`, the root has zero size, or every
 element is transparent.
 

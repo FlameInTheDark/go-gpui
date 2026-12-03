@@ -240,6 +240,9 @@ func (w *Window) Hide() {
 	}
 }
 
+// RendererInfo reports the active presentation path for the debug overlay.
+func (w *Window) RendererInfo() string { return "software (headless)" }
+
 // Draw rasterizes the scene.
 func (w *Window) Draw(scene *render.Scene) {
 	w.parent.mu.Lock()

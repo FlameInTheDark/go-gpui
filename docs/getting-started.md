@@ -8,7 +8,9 @@ to a typed view with state and events.
 - Go 1.27 or newer.
 - Windows 10 or newer, or a Linux desktop with X11 or Wayland.
 - No C compiler and no cgo. The Windows backend talks to Win32 and Direct3D 11
-  directly; Linux backends speak the X11 and Wayland wire protocols.
+  directly; Linux backends speak the X11 wire protocol and use libwayland
+  through `purego`, and both present through the Vulkan loader when one is
+  installed.
 
 ## Install
 

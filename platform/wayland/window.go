@@ -1,11 +1,11 @@
-//go:build linux || freebsd || openbsd || netbsd
+//go:build linux
 
 package wayland
 
 import (
-	"encoding/binary"
-	"net"
+	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/FlameInTheDark/go-gpui/geometry"
 	"github.com/FlameInTheDark/go-gpui/platform"
 	"github.com/FlameInTheDark/go-gpui/platform/internal/software"
+	"github.com/FlameInTheDark/go-gpui/platform/internal/vulkan"
 	"github.com/FlameInTheDark/go-gpui/render"
 )
 
@@ -20,34 +21,42 @@ import (
 // Window
 // ---------------------------------------------------------------------------
 
-// Window is an xdg toplevel presenting software-rasterized frames through a
-// wl_shm buffer.
+// Window is an xdg toplevel presenting Vulkan frames when a driver is
+// available and software-rasterized wl_shm buffers otherwise.
 type Window struct {
-	p          *Platform
-	surface    uint32
-	xdgSurface uint32
-	toplevel   uint32
-	size       geometry.Size[geometry.Pixels]
-	scale      float32
-	callbacks  platform.WindowCallbacks
-	atlas      *render.Atlas
-	title      string
-	visible    bool
-	active     bool
-	closed     bool
-	configured bool
+	p           *Platform
+	surface     *wlObject
+	xdgSurface  *wlObject
+	toplevel    *wlObject
+	size        geometry.Size[geometry.Pixels]
+	scale       float32
+	callbacks   platform.WindowCallbacks
+	atlas       *render.Atlas
+	title       string
+	visible     bool
+	active      bool
+	closed      bool
+	configured  bool
+	pendingSize geometry.Size[geometry.Pixels]
 
-	// shm buffer state
-	poolFD     int
+	// shm buffer state (software path)
+	poolFile   *os.File
 	poolMapped []byte
-	poolID     uint32
-	bufferID   uint32
+	buffer     *wlObject
 	bufW       int
 	bufH       int
 	bufferBusy bool
 
-	lastImage   *render.RenderImage
-	framebuffer software.Framebuffer
+	// Presentation state
+	lastScene    *render.Scene
+	sceneVersion uint64
+	softVersion  uint64
+	softDirty    bool
+	lastImage    *render.RenderImage
+	framebuffer  software.Framebuffer
+	gpu          *vulkan.Renderer
+	gpuTried     bool
+
 	lastPointer geometry.Point[geometry.Pixels]
 	clickCount  int
 	lastClickAt int64
@@ -55,22 +64,12 @@ type Window struct {
 	input platform.InputHandler
 }
 
-// sendWithFD writes a request carrying a file descriptor.
-func (c *conn) sendWithFD(msg []byte, fd int) error {
-	_rights := syscall.UnixRights(fd)
-	_, _, err := c.sock.WriteMsgUnix(msg, _rights, nil)
-	return err
-}
-
-var _ = net.DialUnix
-
 // ensureBuffer creates or resizes the shm pool and buffer.
 func (w *Window) ensureBuffer(width, height int) error {
-	c := w.p.conn
 	if width <= 0 || height <= 0 {
 		return nil
 	}
-	if w.poolFD >= 0 && w.bufW == width && w.bufH == height && w.bufferID != 0 {
+	if w.poolFile != nil && w.bufW == width && w.bufH == height && w.buffer != nil {
 		return nil
 	}
 	w.destroyBuffer()
@@ -78,106 +77,142 @@ func (w *Window) ensureBuffer(width, height int) error {
 	stride := width * 4
 	size := stride * height
 
-	// Create a temp file in the runtime dir (guaranteed shm-backed).
+	// A temp file in the runtime dir is shm-backed.
 	f, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "go-gpui-shm-")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	if err := f.Truncate(int64(size)); err != nil {
 		f.Close()
 		return err
 	}
-	poolFD := int(f.Fd())
-
-	// wl_shm.create_pool(new_id, fd, size)
-	poolID := c.newObject()
-	msg := newMessage(w.p.globals.shm, 0).u32(poolID).u32(0 /*fd placeholder*/).i32(int32(size))
-	if err := c.sendWithFD(msg.finish(), poolFD); err != nil {
-		f.Close()
-		return err
-	}
-
-	// wl_shm_pool.create_buffer(new_id, offset, w, h, stride, format)
-	bufID := c.newObject()
-	if err := c.send(newMessage(poolID, 0).
-		u32(bufID).u32(0).i32(int32(width)).i32(int32(height)).i32(int32(stride)).u32(0 /* ARGB8888 */).
-		finish()); err != nil {
-		f.Close()
-		return err
-	}
-
-	mapped, err := syscall.Mmap(poolFD, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	fd := int(f.Fd())
+	mapped, err := syscall.Mmap(fd, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		f.Close()
 		return err
 	}
+	// The descriptor keeps the storage alive after the name is gone; wl_shm
+	// receives a duplicate through SCM_RIGHTS.
+	_ = os.Remove(f.Name())
 
-	w.poolFD = poolFD
+	c := w.p.conn
+	// wl_shm.create_pool(new_id, fd, size)
+	args := []wlArgument{{}, {}, {}}
+	setUint(&args[0], 0)
+	setInt(&args[1], int32(fd))
+	setInt(&args[2], int32(size))
+	pool := c.marshalNew(w.p.globals.shm.proxy, 0 /* create_pool */, ifaceShmPool, 1, args, nil)
+
+	// wl_shm_pool.create_buffer(new_id, offset, w, h, stride, format)
+	args = []wlArgument{{}, {}, {}, {}, {}, {}}
+	setUint(&args[0], 0)
+	setInt(&args[1], 0)
+	setInt(&args[2], int32(width))
+	setInt(&args[3], int32(height))
+	setInt(&args[4], int32(stride))
+	setUint(&args[5], 0) // ARGB8888
+	buffer := c.marshalNew(pool, 0 /* create_buffer */, ifaceBuffer, 1, args, nil)
+
+	// The descriptor travels with the pool request; send it before the file
+	// can be closed. The pool proxy itself is no longer needed.
+	c.flush()
+	c.destroyProxy(pool, 1 /* destroy */)
+
+	w.poolFile = f
 	w.poolMapped = mapped
-	w.poolID = poolID
-	w.bufferID = bufID
 	w.bufW, w.bufH = width, height
-
-	// wl_buffer.release -> reusable
-	c.setHandler(bufID, func(ev *event) {
-		if ev.opcode == 0 {
-			w.bufferBusy = false
-		}
-	})
-	// The fd is dup'ed by the compositor; ours can be closed after mmap.
-	f.Close()
+	w.buffer = c.add(buffer, ifaceBuffer, w, cbBufferRelease)
 	return nil
 }
 
 func (w *Window) destroyBuffer() {
-	c := w.p.conn
 	if w.poolMapped != nil {
 		syscall.Munmap(w.poolMapped)
 		w.poolMapped = nil
 	}
-	if w.poolFD >= 0 {
-		syscall.Close(w.poolFD)
-		w.poolFD = -1
+	if w.buffer != nil {
+		w.p.conn.destroy(w.buffer, 0 /* destroy */)
+		w.buffer = nil
 	}
-	if w.bufferID != 0 {
-		c.send(newMessage(w.bufferID, 0 /* destroy */).finish())
-		c.clearHandler(w.bufferID)
-		w.bufferID = 0
-	}
-	if w.poolID != 0 {
-		c.send(newMessage(w.poolID, 1 /* destroy */).finish())
-		w.poolID = 0
+	if w.poolFile != nil {
+		w.poolFile.Close()
+		w.poolFile = nil
 	}
 	w.bufW, w.bufH = 0, 0
+	w.bufferBusy = false
 }
 
-func (w *Window) resizeBuffer(width, height int) {
-	_ = w.ensureBuffer(width, height)
-}
-
-// Draw rasterizes the scene and marks the frame dirty.
+// Draw renders the scene and presents it. Before the first configure the
+// scene is only recorded; the configure handler paints it.
 func (w *Window) Draw(scene *render.Scene) {
-	if w.closed || !w.configured {
+	if w.closed {
 		return
 	}
-	dev := geometry.SizeToDevicePixels(w.size, w.scale)
-	w.lastImage = w.framebuffer.Draw(scene, w.atlas, int(dev.Width.AsI32()), int(dev.Height.AsI32()))
-	w.presentIfDirty()
+	w.lastScene = scene
+	w.sceneVersion++
+	if !w.configured {
+		return
+	}
+	w.paint()
 }
 
-// presentIfDirty attaches the latest frame to the surface and commits.
-func (w *Window) presentIfDirty() {
-	if w.lastImage == nil || w.closed || !w.configured {
+// paint renders the latest scene with the GPU when available, else with the
+// software rasterizer.
+func (w *Window) paint() {
+	dev := geometry.SizeToDevicePixels(w.size, w.scale)
+	width := int(dev.Width.AsI32())
+	height := int(dev.Height.AsI32())
+	if w.lastScene == nil || width <= 0 || height <= 0 {
+		return
+	}
+	if !w.gpuTried {
+		w.gpuTried = true
+		if !gpuRendererDisabled() {
+			gpu, err := vulkan.NewWaylandRenderer(w.p.conn.display, w.surface.proxy, width, height)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "go-gpui: Vulkan unavailable (%v); using software rendering\n", err)
+			} else if w.closed {
+				gpu.Close()
+				return
+			} else {
+				w.gpu = gpu
+			}
+		}
+	}
+	if w.gpu != nil {
+		if err := w.gpu.Render(w.lastScene, w.sceneVersion, w.atlas, width, height); err != nil {
+			fmt.Fprintf(os.Stderr, "go-gpui: Vulkan rendering failed (%v); using software rendering\n", err)
+			w.gpu.Close()
+			w.gpu = nil
+		} else {
+			w.softDirty = false
+			return
+		}
+	}
+	if w.softVersion != w.sceneVersion || w.lastImage == nil {
+		w.lastImage = w.framebuffer.Draw(w.lastScene, w.atlas, width, height)
+		w.softVersion = w.sceneVersion
+	}
+	w.softDirty = true
+	w.presentPending()
+}
+
+// presentPending attaches the latest software frame and commits it.
+func (w *Window) presentPending() {
+	if w.closed || !w.configured || w.gpu != nil || !w.softDirty || w.lastImage == nil {
 		return
 	}
 	img := w.lastImage
+	if w.bufferBusy {
+		return // a resize waits for wl_buffer.release too
+	}
 	if err := w.ensureBuffer(img.Width, img.Height); err != nil {
-		os.Stderr.WriteString("wayland present: " + err.Error() + "\n")
+		fmt.Fprintf(os.Stderr, "wayland present: %v\n", err)
 		return
 	}
-	if w.bufferBusy || w.poolMapped == nil {
-		return // wait for wl_buffer.release
+	if w.poolMapped == nil || w.buffer == nil {
+		return
 	}
 
 	// ARGB8888: premultiplied, little-endian B, G, R, A byte order.
@@ -197,12 +232,35 @@ func (w *Window) presentIfDirty() {
 
 	c := w.p.conn
 	// wl_surface.attach(buffer, 0, 0)
-	c.send(newMessage(w.surface, 1).u32(w.bufferID).i32(0).i32(0).finish())
-	// wl_surface.damage_buffer(0, 0, w, h)
-	c.send(newMessage(w.surface, 9).i32(0).i32(0).i32(int32(img.Width)).i32(int32(img.Height)).finish())
+	args := []wlArgument{{}, {}, {}}
+	setPtr(&args[0], w.buffer.proxy)
+	setInt(&args[1], 0)
+	setInt(&args[2], 0)
+	c.marshal(w.surface.proxy, 1 /* attach */, args, nil)
+
+	if w.p.globals.compositorVersion >= 4 {
+		// wl_surface.damage_buffer(0, 0, w, h)
+		args = []wlArgument{{}, {}, {}, {}}
+		setInt(&args[0], 0)
+		setInt(&args[1], 0)
+		setInt(&args[2], int32(img.Width))
+		setInt(&args[3], int32(img.Height))
+		c.marshal(w.surface.proxy, 9 /* damage_buffer */, args, nil)
+	} else {
+		// wl_surface.damage(0, 0, w, h) in surface coordinates.
+		args = []wlArgument{{}, {}, {}, {}}
+		setInt(&args[0], 0)
+		setInt(&args[1], 0)
+		setInt(&args[2], int32(img.Width))
+		setInt(&args[3], int32(img.Height))
+		c.marshal(w.surface.proxy, 2 /* damage */, args, nil)
+	}
+
 	// wl_surface.commit
-	c.send(newMessage(w.surface, 6).finish())
+	c.sendArgs(w.surface.proxy, 6)
+	c.flush()
 	w.bufferBusy = true
+	w.softDirty = false
 }
 
 // dispatchMotion reports pointer motion in logical pixels.
@@ -226,20 +284,47 @@ func (w *Window) nextClickCount() int {
 	return w.clickCount
 }
 
+func (w *Window) setAppID(id string) {
+	if w.toplevel != nil {
+		w.p.conn.sendString(w.toplevel.proxy, 3 /* set_app_id */, id)
+	}
+}
+
+// RendererInfo reports the active presentation path for the debug overlay.
+func (w *Window) RendererInfo() string {
+	if w.gpu != nil {
+		return "Vulkan (Wayland)"
+	}
+	if w.gpuTried {
+		return "software (wl_shm)"
+	}
+	return "pending (Wayland)"
+}
+
+// gpuRendererDisabled reports GPUI_RENDERER=software/cpu/gdi/none/off.
+func gpuRendererDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GPUI_RENDERER"))) {
+	case "software", "cpu", "gdi", "none", "off", "0":
+		return true
+	}
+	return false
+}
+
 // ---------------------------------------------------------------------------
 // PlatformWindow interface
 // ---------------------------------------------------------------------------
 
 func (w *Window) SetTitle(title string) {
 	w.title = title
-	w.p.conn.send(newMessage(w.toplevel, 2 /* set_title */).str(title).finish())
+	if w.toplevel != nil {
+		w.p.conn.sendString(w.toplevel.proxy, 2 /* set_title */, title)
+	}
 }
 
 func (w *Window) Title() string { return w.title }
 
 func (w *Window) Resize(size geometry.Size[geometry.Pixels]) {
 	w.size = size
-	w.resizeBuffer(int(size.Width.AsF32()), int(size.Height.AsF32()))
 }
 
 func (w *Window) Bounds() geometry.Bounds[geometry.Pixels] {
@@ -259,13 +344,17 @@ func (w *Window) BackgroundAppearance() platform.WindowBackgroundAppearance {
 func (w *Window) IsMaximized() bool { return false }
 
 func (w *Window) ToggleFullscreen() {
-	w.p.conn.send(newMessage(w.toplevel, 11 /* set_fullscreen */).u32(0).finish())
+	if w.toplevel != nil {
+		w.p.conn.sendArgs(w.toplevel.proxy, 11 /* set_fullscreen */, 0)
+	}
 }
 
 func (w *Window) IsFullscreen() bool { return false }
 
 func (w *Window) Minimize() {
-	w.p.conn.send(newMessage(w.toplevel, 13 /* set_minimized */).finish())
+	if w.toplevel != nil {
+		w.p.conn.sendArgs(w.toplevel.proxy, 13 /* set_minimized */)
+	}
 }
 
 func (w *Window) Activate() { w.active = true }
@@ -279,17 +368,31 @@ func (w *Window) Show() { w.visible = true }
 func (w *Window) Hide() { w.visible = false }
 
 func (w *Window) Close() {
-	if !w.closed {
-		w.closed = true
-		w.destroyBuffer()
-		// xdg_toplevel.destroy, xdg_surface.destroy, wl_surface.destroy
-		c := w.p.conn
-		c.send(newMessage(w.toplevel, 0).finish())
-		c.send(newMessage(w.xdgSurface, 0).finish())
-		c.send(newMessage(w.surface, 0).finish())
-		w.callbacks.OnClose()
-		w.p.removeWindow(w)
+	if w.closed {
+		return
 	}
+	w.closed = true
+	if w.gpu != nil {
+		w.gpu.Close()
+		w.gpu = nil
+	}
+	w.destroyBuffer()
+	c := w.p.conn
+	w.p.removeWindow(w)
+	if w.toplevel != nil {
+		c.destroy(w.toplevel, 0 /* destroy */)
+		w.toplevel = nil
+	}
+	if w.xdgSurface != nil {
+		c.destroy(w.xdgSurface, 0 /* destroy */)
+		w.xdgSurface = nil
+	}
+	if w.surface != nil {
+		c.destroy(w.surface, 0 /* destroy */)
+		w.surface = nil
+	}
+	c.flush()
+	w.callbacks.OnClose()
 }
 
 func (w *Window) SpriteAtlas() *render.Atlas { return w.atlas }
@@ -318,7 +421,9 @@ func (w *Window) ShowWindowMenu(position geometry.Point[geometry.Pixels]) {}
 
 // keycodeToKey maps evdev keycodes to gpui key names.
 var keycodeToKey = map[uint32]string{
-	15: "tab", 16: "q", 17: "w", 18: "e", 19: "r", 20: "t", 21: "y", 22: "u",
+	1:  "escape",
+	12: "-", 13: "=", 14: "backspace", 15: "tab",
+	16: "q", 17: "w", 18: "e", 19: "r", 20: "t", 21: "y", 22: "u",
 	23: "i", 24: "o", 25: "p", 26: "[", 27: "]", 28: "enter", 29: "control",
 	30: "a", 31: "s", 32: "d", 33: "f", 34: "g", 35: "h", 36: "j", 37: "k",
 	38: "l", 39: ";", 40: "'", 41: "`", 42: "shift", 43: "\\", 44: "z",
@@ -329,7 +434,7 @@ var keycodeToKey = map[uint32]string{
 	96: "enter", 97: "control", 98: "numpad/", 99: "sysreq", 100: "alt",
 	102: "home", 103: "up", 104: "pageup", 105: "left", 106: "right",
 	107: "end", 108: "down", 109: "pagedown", 110: "insert", 111: "delete",
-	125: "platform", 127: "platform",
+	125: "platform", 126: "platform",
 }
 
 // shiftedKey returns the shifted character of a single-char key.
@@ -435,8 +540,6 @@ func shiftedKey(key string) string {
 	}
 	return key
 }
-
-var _ = binary.LittleEndian
 
 // SupportsCustomDecorations reports client-side decorations; the Wayland
 // implementation keeps the compositor's frame.
