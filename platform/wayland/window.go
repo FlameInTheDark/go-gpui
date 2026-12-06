@@ -17,6 +17,15 @@ import (
 	"github.com/FlameInTheDark/go-gpui/render"
 )
 
+// SetCursor applies a system cursor shape (currently a no-op stub on
+// Wayland: cursor-shape-v1 is not wired yet). gpui.Window sniff-installs
+// it as the cursor applier, uniformly across platforms.
+func (w *Window) SetCursor(style platform.MouseCursorStyle) {
+	if w.p != nil {
+		w.p.SetCursor(style)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
@@ -544,6 +553,17 @@ func shiftedKey(key string) string {
 // SupportsCustomDecorations reports client-side decorations; the Wayland
 // implementation keeps the compositor's frame.
 func (w *Window) SupportsCustomDecorations() bool { return false }
+
+// Decorations implements platform.DecorationsQuerier (the compositor's
+// frame is always server-side on this backend today).
+func (w *Window) Decorations() platform.WindowDecorations {
+	return platform.DecorationsServer
+}
+
+// WindowControls implements platform.WindowControlsQuerier.
+func (w *Window) WindowControls() platform.WindowControls {
+	return platform.WindowControls{Minimize: true, Maximize: true, Fullscreen: true, WindowMenu: true}
+}
 
 // StartWindowDrag is a no-op (the compositor frame owns dragging).
 func (w *Window) StartWindowDrag() {}

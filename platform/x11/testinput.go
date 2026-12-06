@@ -83,15 +83,14 @@ func (c *Connection) SendTestButton(window uint32, code byte, detail byte, x, y 
 	var ev [32]byte
 	ev[0] = code | 0x80 // send-event marker
 	ev[1] = detail
-	binary.BigEndian.PutUint32(ev[4:], 0) // CurrentTime
-	binary.BigEndian.PutUint32(ev[8:], c.screen.RootWindow)
-	binary.BigEndian.PutUint32(ev[12:], window) // event window
-	binary.BigEndian.PutUint32(ev[16:], 0)      // no child
-	binary.BigEndian.PutUint16(ev[20:], uint16(x))
-	binary.BigEndian.PutUint16(ev[22:], uint16(y))
-	binary.BigEndian.PutUint16(ev[24:], uint16(x))
-	binary.BigEndian.PutUint16(ev[26:], uint16(y))
-	binary.BigEndian.PutUint16(ev[28:], state)
+	binary.BigEndian.PutUint32(ev[4:], window) // event window
+	binary.BigEndian.PutUint32(ev[8:], 0)      // no child
+	binary.BigEndian.PutUint32(ev[12:], c.screen.RootWindow)
+	binary.BigEndian.PutUint16(ev[16:], uint16(x)) // event-x
+	binary.BigEndian.PutUint16(ev[18:], uint16(y)) // event-y
+	binary.BigEndian.PutUint16(ev[20:], uint16(x)) // root-x (tests use origin windows)
+	binary.BigEndian.PutUint16(ev[22:], uint16(y)) // root-y
+	binary.BigEndian.PutUint16(ev[24:], state)
 	return c.sendTestEventMasked(window, SendMask, ev)
 }
 
@@ -122,15 +121,10 @@ func (c *Connection) SendTestKey(window uint32, keycode byte, press bool, state 
 	var ev [32]byte
 	ev[0] = code | 0x80
 	ev[1] = keycode
-	binary.BigEndian.PutUint32(ev[4:], 0)
-	binary.BigEndian.PutUint32(ev[8:], c.screen.RootWindow)
-	binary.BigEndian.PutUint32(ev[12:], window)
-	binary.BigEndian.PutUint32(ev[16:], 0)
-	binary.BigEndian.PutUint16(ev[20:], 0)
-	binary.BigEndian.PutUint16(ev[22:], 0)
-	binary.BigEndian.PutUint16(ev[24:], 0)
-	binary.BigEndian.PutUint16(ev[26:], 0)
-	binary.BigEndian.PutUint16(ev[28:], state)
+	binary.BigEndian.PutUint32(ev[4:], window) // event window
+	binary.BigEndian.PutUint32(ev[8:], 0)      // no child
+	binary.BigEndian.PutUint32(ev[12:], c.screen.RootWindow)
+	binary.BigEndian.PutUint16(ev[24:], state)
 	return c.sendTestEventMasked(window, SendMask, ev)
 }
 

@@ -16,19 +16,37 @@ import (
 	"github.com/FlameInTheDark/go-gpui/render"
 )
 
+// SetCursor applies a system cursor shape (currently a no-op stub on X11:
+// xcursor shaping is not wired yet). gpui.Window sniff-installs it as the
+// cursor applier, uniformly across platforms.
+func (w *Window) SetCursor(style platform.MouseCursorStyle) {
+	if w.platform != nil {
+		w.platform.SetCursor(style)
+	}
+}
+
 // Window is an X11 platform window presenting scenes via Vulkan or PutImage.
 type Window struct {
-	platform    *Platform
-	xid         uint32
-	gc          uint32
-	size        geometry.Size[geometry.Pixels]
-	scale       float32
-	callbacks   platform.WindowCallbacks
-	atlas       *render.Atlas
-	title       string
-	visible     bool
-	active      bool
-	closed      bool
+	platform *Platform
+	xid      uint32
+	// webviews are the native webviews hosted in this window
+	// (WebKitGTK plugs on Linux); closed when the window closes.
+	webviews  []platform.WebView
+	gc        uint32
+	size      geometry.Size[geometry.Pixels]
+	scale     float32
+	callbacks platform.WindowCallbacks
+	atlas     *render.Atlas
+	title     string
+	visible   bool
+	active    bool
+	closed    bool
+	// clientDecorations records a DecorationsClient request (frame
+	// suppression hints were sent at creation; the WM may ignore them).
+	clientDecorations bool
+	// maximized tracks maximize toggles issued through ToggleMaximize
+	// (WM-initiated changes are not synced back).
+	maximized   bool
 	dirty       bool
 	lastImage   *render.RenderImage
 	framebuffer software.Framebuffer
@@ -72,15 +90,32 @@ func (w *Window) BackgroundAppearance() platform.WindowBackgroundAppearance {
 	return platform.BackgroundOpaque
 }
 
-func (w *Window) IsMaximized() bool  { return false }
-func (w *Window) ToggleFullscreen()  {}
+func (w *Window) IsMaximized() bool { return w.maximized }
+
+// ToggleFullscreen is a no-op on the X11 backend.
+func (w *Window) ToggleFullscreen() {}
+
+// IsFullscreen reports false (fullscreen toggling is not wired).
 func (w *Window) IsFullscreen() bool { return false }
-func (w *Window) Minimize()          {}
-func (w *Window) Activate()          { w.active = true }
-func (w *Window) IsActive() bool     { return w.active }
-func (w *Window) IsVisible() bool    { return w.visible }
-func (w *Window) Show()              { w.visible = true }
-func (w *Window) Hide()              { w.visible = false }
+
+// Minimize iconifies via _NET_WM_STATE ADD _NET_WM_STATE_HIDDEN.
+func (w *Window) Minimize() {
+	if w.closed || w.platform == nil || w.platform.conn == nil {
+		return
+	}
+	conn := w.platform.conn
+	stateAtom := conn.atoms["_NET_WM_STATE"]
+	hiddenAtom := conn.atoms["_NET_WM_STATE_HIDDEN"]
+	if stateAtom == 0 || hiddenAtom == 0 {
+		return
+	}
+	_ = conn.sendClientMessageToRoot(w.xid, stateAtom, [5]uint32{1, hiddenAtom, 0, 1, 0})
+}
+func (w *Window) Activate()       { w.active = true }
+func (w *Window) IsActive() bool  { return w.active }
+func (w *Window) IsVisible() bool { return w.visible }
+func (w *Window) Show()           { w.visible = true }
+func (w *Window) Hide()           { w.visible = false }
 
 func (w *Window) Close() {
 	if !w.closed {
@@ -89,6 +124,7 @@ func (w *Window) Close() {
 			w.gpu.Close()
 			w.gpu = nil
 		}
+		w.closeWebViews()
 		w.callbacks.OnClose()
 		_ = w.platform.conn.DestroyWindow(w.xid)
 	}
@@ -411,12 +447,64 @@ func shiftChar(c string) string {
 
 var _ = binary.BigEndian
 
-// SupportsCustomDecorations reports client-side decorations; X11 keeps
-// the WM's server-side frame.
-func (w *Window) SupportsCustomDecorations() bool { return false }
+// SupportsCustomDecorations reports whether this window was created
+// with client decorations requested (frame-suppression hints sent;
+// the WM may still draw its frame if it ignores them).
+func (w *Window) SupportsCustomDecorations() bool { return w.clientDecorations }
 
-// StartWindowDrag is a no-op (the WM frame owns dragging).
-func (w *Window) StartWindowDrag() {}
+// Decorations implements platform.DecorationsQuerier.
+func (w *Window) Decorations() platform.WindowDecorations {
+	if w.clientDecorations {
+		return platform.DecorationsClient
+	}
+	return platform.DecorationsServer
+}
 
-// ToggleMaximize is a no-op on the X11 backend.
-func (w *Window) ToggleMaximize() {}
+// WindowControls implements platform.WindowControlsQuerier.
+func (w *Window) WindowControls() platform.WindowControls {
+	return platform.WindowControls{Minimize: true, Maximize: true, Fullscreen: true, WindowMenu: true}
+}
+
+// StartWindowDrag asks the WM to move the window via
+// _NET_WM_MOVERESIZE (action 8 = move, button 1) at the current
+// pointer position. Works in both decoration modes where the WM
+// honors EWMH moveresize; timestamp 0 (CurrentTime) is accepted by
+// most window managers.
+func (w *Window) StartWindowDrag() {
+	if w.closed || w.platform == nil || w.platform.conn == nil {
+		return
+	}
+	conn := w.platform.conn
+	moveAtom := conn.atoms["_NET_WM_MOVERESIZE"]
+	if moveAtom == 0 {
+		return
+	}
+	rootX, rootY, ok := conn.queryPointer(w.xid)
+	if !ok {
+		return
+	}
+	_ = conn.sendClientMessageToRoot(w.xid, moveAtom,
+		[5]uint32{0, 8, 1, uint32(rootX), uint32(rootY)})
+}
+
+// ToggleMaximize toggles _NET_WM_STATE_MAXIMIZED_HORZ/VERT via
+// _NET_WM_STATE and tracks the state locally.
+func (w *Window) ToggleMaximize() {
+	if w.closed || w.platform == nil || w.platform.conn == nil {
+		return
+	}
+	conn := w.platform.conn
+	stateAtom := conn.atoms["_NET_WM_STATE"]
+	horzAtom := conn.atoms["_NET_WM_STATE_MAXIMIZED_HORZ"]
+	vertAtom := conn.atoms["_NET_WM_STATE_MAXIMIZED_VERT"]
+	if stateAtom == 0 || horzAtom == 0 || vertAtom == 0 {
+		return
+	}
+	w.maximized = !w.maximized
+	action := uint32(1) // ADD
+	if !w.maximized {
+		action = 0 // REMOVE
+	}
+	_ = conn.sendClientMessageToRoot(w.xid, stateAtom,
+		[5]uint32{action, horzAtom, vertAtom, 1, 0})
+}

@@ -38,3 +38,25 @@ func TestOpenViewRendersAndUpdaterNotifies(t *testing.T) {
 		t.Fatalf("after update: builds=%d frames=%d rendered=%d", builds, frames, rendered)
 	}
 }
+
+func TestWindowOpenURLWiring(t *testing.T) {
+	p := headless.New(geometry.SizePixels(40, 40))
+	a := gpui.NewApplication(p)
+	h, err := gpui.OpenView(a, platform.WindowOptions{}, func(w *gpui.Window, cx *app.Context[int]) int {
+		return 0
+	}, func(state *int, w *gpui.Window, cx *app.Context[int]) gpui.Element {
+		return elements.NewDiv().Size_Full()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Headless OpenURL is a no-op success; the window must reach it.
+	if err := h.Window.OpenURL("https://example.com"); err != nil {
+		t.Fatalf("Window.OpenURL = %v, want nil (wired to platform)", err)
+	}
+	// A window never opened through OpenView has no opener wired.
+	var unwired gpui.Window
+	if err := unwired.OpenURL("https://example.com"); err == nil {
+		t.Fatal("zero Window.OpenURL = nil, want an error")
+	}
+}

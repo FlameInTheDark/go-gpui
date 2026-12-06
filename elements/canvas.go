@@ -13,7 +13,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +88,10 @@ type deferredEntry struct {
 	mask      geometry.Bounds[geometry.Pixels]
 	textStyle style.TextStyle
 	remSize   geometry.Pixels
+	// path is the element id path at prepaint time; the deferred paint
+	// pass runs outside the main paint walk (empty path), so it must be
+	// restored for the child's element state to resolve as in prepaint.
+	path      gpui.GlobalElementId
 	priority  int
 	seq       int // insertion order
 	drawCount int // frame the entry belongs to
@@ -98,8 +101,8 @@ type deferredEntry struct {
 }
 
 // deferredDrawRegistry tracks the pending deferred draws per window for the
-// current frame. Entries are registered in prepaint order and painted from
-// the first Deferred's Paint in priority order (see flushDeferredDraws).
+// current frame. Entries are registered in prepaint order and painted by
+// the window's deferred pass in priority order.
 var deferredDrawRegistry = map[*gpui.Window][]*deferredEntry{}
 
 // deferredDepth tracks the current deferred nesting depth during prepaint so
@@ -191,9 +194,22 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	if entries := deferredDrawRegistry[w]; len(entries) > 0 && entries[0].drawCount != dc {
 		delete(deferredDrawRegistry, w)
 	}
+	// Capture the id path to this Deferred before descending: the
+	// deferred paint pass replays the child outside the main paint walk
+	// and restores this path so element state resolves identically.
+	path := w.CurrentElementID()
+	// Prepaint at the window level: the deferred paint pass replays the
+	// child with the full-window clip, so hitboxes recorded here must not
+	// carry an ancestor's (e.g. scroll container's) mask either.
+	windowMask := geometry.Bounds[geometry.Pixels]{Size: w.LogicalContentSize()}
+	if windowMask.Size.Width.AsF32() <= 0 || windowMask.Size.Height.AsF32() <= 0 {
+		windowMask = geometry.Bounds[geometry.Pixels]{Size: geometry.SizePixels(800, 600)}
+	}
 	if node, ok := w.NodeOf(d.child); ok {
 		deferredDepth[w]++
-		w.PrepaintElement(d.child, node)
+		w.WithContentMaskExact(windowMask, func() {
+			w.PrepaintElement(d.child, node)
+		})
 		deferredDepth[w]--
 		if deferredDepth[w] == 0 {
 			delete(deferredDepth, w)
@@ -207,9 +223,10 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	entry := &deferredEntry{
 		element:   d.child,
 		offset:    offset,
-		mask:      w.ContentMask(),
+		mask:      windowMask,
 		textStyle: w.TextStyle(),
 		remSize:   w.RemSize(),
+		path:      path,
 		priority:  priority,
 		seq:       len(deferredDrawRegistry[w]),
 		drawCount: dc,
@@ -217,68 +234,26 @@ func (d *Deferred) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 	}
 	entry.gate = &deferredPaintGate{entry: entry}
 	deferredDrawRegistry[w] = append(deferredDrawRegistry[w], entry)
-	// The window paints deferred children through their own Paint calls;
-	// the gate replaces the child so painting stays under our control
-	// (the child is painted exactly once, in priority order, by
-	// flushDeferredDraws — or by the gate as a fallback).
+	// The window's deferred pass paints each gate after the main tree;
+	// the gate paints the child under the environment captured here (the
+	// child is painted exactly once, in priority order).
 	w.DeferDraw(entry.gate, offset, priority)
 }
 
-// Paint implements Element: the first deferred element painted this frame
-// flushes every pending overlay in priority order (higher priority above
-// lower, equal priority in insertion order).
-func (d *Deferred) Paint(w *gpui.Window) {
-	entries := deferredDrawRegistry[w]
-	for _, e := range entries {
-		if e.owner == d {
-			if !e.painted {
-				flushDeferredDraws(w)
-			}
-			return
-		}
-	}
-}
-
-// flushDeferredDraws paints every pending overlay in priority order and
-// clears the registry. Each overlay paints under the environment captured
-// at its DeferDraw time: the absolute element offset and text style/rem are
-// restored exactly; the content mask is intersected with the current mask
-// (exact for the nested-popover case where masks nest; sibling overlays
-// from disjoint subtrees with narrower masks could clip conservatively).
-func flushDeferredDraws(w *gpui.Window) {
-	entries := deferredDrawRegistry[w]
-	delete(deferredDrawRegistry, w)
-	if len(entries) == 0 {
-		return
-	}
-	sorted := append([]*deferredEntry(nil), entries...)
-	// Stable sort: lower priority paints first (higher ends on top), equal
-	// priority keeps insertion order (deferred priority sort).
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].priority < sorted[j].priority })
-	for _, e := range sorted {
-		if e.painted {
-			continue
-		}
-		e.painted = true
-		prevTextStyle := w.TextStyle()
-		prevRem := w.RemSize()
-		w.PushTextStyleBase(e.textStyle)
-		w.SetRemSize(e.remSize)
-		w.WithAbsoluteElementOffset(e.offset, func() {
-			w.WithContentMask(e.mask, func() {
-				w.PaintElement(e.element)
-			})
-		})
-		w.PushTextStyleBase(prevTextStyle)
-		w.SetRemSize(prevRem)
-	}
-}
+// Paint implements Element. The overlay itself is painted by the window's
+// deferred pass (Window.paintDeferred, after the whole main tree) through
+// the gate registered in Prepaint, sorted by priority (higher priority
+// above lower, equal priority in insertion order) — so later siblings in
+// the main tree never paint over an open overlay. (Flushing here at the
+// first Deferred in paint order left overlays under every sibling that
+// followed them in the tree.)
+func (d *Deferred) Paint(w *gpui.Window) {}
 
 // deferredPaintGate stands in for the deferred child in the window's
-// deferred draw list. The window calls Paint on each entry between frames'
-// paint phases; the gate yields to the flush when it already painted the
-// child and paints the child itself (under the entry's environment, which
-// the window installs per entry) when the flush never ran.
+// deferred draw list. The window's deferred pass calls Paint on each gate
+// after the main tree; the gate paints the child under the entry's
+// captured environment (offset/mask/text style installed by the window,
+// element id path restored here).
 type deferredPaintGate struct {
 	entry *deferredEntry
 }
@@ -293,15 +268,18 @@ func (g *deferredPaintGate) RequestLayout(w *gpui.Window) {}
 // Prepaint implements Element.
 func (g *deferredPaintGate) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {}
 
-// Paint implements Element.
+// Paint implements Element: paint the child under its captured
+// environment (offset/mask/text style are installed by the window's
+// deferred pass; the element id path is restored here so state resolves
+// as it did at prepaint).
 func (g *deferredPaintGate) Paint(w *gpui.Window) {
 	if g.entry.painted {
-		return // already painted by the flush
+		return // painted already this frame (defensive; one gate per entry)
 	}
-	// Fallback: the flush never ran (the owning Deferred never painted);
-	// paint the child here, under this entry's exact environment.
 	g.entry.painted = true
-	w.PaintElement(g.entry.element)
+	w.WithElementIDPath(g.entry.path, func() {
+		w.PaintElement(g.entry.element)
+	})
 }
 
 // ---------------------------------------------------------------------------

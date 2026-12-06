@@ -226,6 +226,7 @@ func OpenViewWith[T any](a *Application, opts platform.WindowOptions, build func
 	atomic.AddInt32(&a.openWindows, 1)
 
 	w = NewWindow(a.App, pw, a.Text)
+	w.openURL = a.Platform.OpenURL
 	w.PushTextStyleBase(style.DefaultTextStyle())
 
 	// Frame pacing for idle animations: this implementation relies on the platform

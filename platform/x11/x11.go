@@ -35,6 +35,8 @@ var atomNames = []string{
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_NAME", "WM_CLASS", "_NET_WM_NAME",
 	"_NET_WM_PID", "UTF8_STRING", "STRING", "WM_NORMAL_HINTS", "CARDINAL",
 	"WM_STATE", "_NET_WM_STATE", "ATOM", "WM_TAKE_FOCUS", "_MOTIF_WM_HINTS",
+	"_NET_FRAME_EXTENTS", "_NET_WM_MOVERESIZE", "_NET_WM_STATE_MAXIMIZED_HORZ",
+	"_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_HIDDEN",
 }
 
 const (
@@ -53,6 +55,11 @@ const (
 	atomATOM
 	atomWMTakeFocus
 	atomMotifWMHints
+	atomNetFrameExtents
+	atomNetWMMoveResize
+	atomNetWMStateMaxHorz
+	atomNetWMStateMaxVert
+	atomNetWMStateHidden
 )
 
 // Connection is a minimal X11 protocol client over a Unix/TCP socket.
@@ -541,6 +548,84 @@ func (c *Connection) setPropertyString(wid uint32, propName, typeName, value str
 	c.bumpSeq()
 }
 
+// changeProperty32 sets a format-32 property (ChangeProperty opcode 18).
+func (c *Connection) changeProperty32(wid, prop, typ uint32, values []uint32) error {
+	b := newRequest(18, 0).
+		u32(wid).
+		u32(prop).
+		u32(typ).
+		byte(32). // format
+		byte(0).byte(0).byte(0).
+		u32(uint32(len(values)))
+	for _, v := range values {
+		b.u32(v)
+	}
+	if err := c.writeRequest(b.finalize()); err != nil {
+		return err
+	}
+	c.bumpSeq()
+	return nil
+}
+
+// setClientDecorations asks the WM for no frame: _MOTIF_WM_HINTS with
+// decorations zeroed plus zero _NET_FRAME_EXTENTS. Window managers
+// honor one or both; those honoring neither keep their frame (the
+// app then draws its own bar below it, like any server-decorated
+// client area). CARDINAL is predefined atom 6.
+func (c *Connection) setClientDecorations(wid uint32) {
+	const atomCARDINAL = 6
+	if motif, ok := c.atoms["_MOTIF_WM_HINTS"]; ok {
+		// flags(MWM_HINTS_DECORATIONS=2), functions=0, decorations=0,
+		// input=0, status=0.
+		_ = c.changeProperty32(wid, motif, atomCARDINAL, []uint32{2, 0, 0, 0, 0})
+	}
+	if ext, ok := c.atoms["_NET_FRAME_EXTENTS"]; ok {
+		_ = c.changeProperty32(wid, ext, atomCARDINAL, []uint32{0, 0, 0, 0})
+	}
+}
+
+// queryPointer returns the root coordinates of the pointer (QueryPointer
+// opcode 38). Used for _NET_WM_MOVERESIZE drag initiation.
+func (c *Connection) queryPointer(wid uint32) (rootX, rootY int32, ok bool) {
+	req := newRequest(38, 0).u32(wid).finalize()
+	seq := c.nextSeq()
+	if err := c.writeRequest(req); err != nil {
+		return 0, 0, false
+	}
+	reply, err := c.readReply(seq)
+	if err != nil || len(reply) < 24 {
+		return 0, 0, false
+	}
+	return int32(int16(binary.BigEndian.Uint16(reply[16:18]))),
+		int32(int16(binary.BigEndian.Uint16(reply[18:20]))), true
+}
+
+// sendClientMessageToRoot delivers a format-32 ClientMessage about
+// window to the root window (SendEvent opcode 25) with the standard
+// EWMH masks, for window-manager requests (_NET_WM_MOVERESIZE,
+// _NET_WM_STATE).
+func (c *Connection) sendClientMessageToRoot(window, typ uint32, data [5]uint32) error {
+	var ev [32]byte
+	ev[0] = 33 // ClientMessage
+	ev[1] = 32 // format
+	binary.BigEndian.PutUint32(ev[4:], window)
+	binary.BigEndian.PutUint32(ev[8:], typ)
+	for i, d := range data {
+		binary.BigEndian.PutUint32(ev[12+4*i:], d)
+	}
+	const maskSubstructureRedirect = 1 << 19
+	const maskSubstructureNotify = 1 << 20
+	req := newRequest(25, 0).
+		u32(c.screen.RootWindow).
+		u32(maskSubstructureRedirect | maskSubstructureNotify).
+		bytes(ev[:])
+	if err := c.writeRequest(req.finalize()); err != nil {
+		return err
+	}
+	c.bumpSeq()
+	return nil
+}
+
 // MapWindow maps the window (opcode 8).
 func (c *Connection) MapWindow(wid uint32) error {
 	req := newRequest(8, 0).u32(wid).finalize()
@@ -715,6 +800,7 @@ func (p *Platform) Run(onFinish func()) {
 		p.conn.ReadEvents(16 * time.Millisecond)
 		p.processEvents()
 		p.runDispatch()
+		pumpWebViews()
 		p.presentDirty()
 	}
 	p.runDispatch()
@@ -766,31 +852,32 @@ func (p *Platform) processEvents() {
 				proto := binary.BigEndian.Uint32(ev.data[12:16])
 				if proto == p.conn.atoms["WM_DELETE_WINDOW"] {
 					if w := p.windowByXID(wid); w != nil {
+						w.closeWebViews()
 						w.callbacks.OnClose()
 					}
 				}
 			}
-		case 4, 5: // ButtonPress/Release: detail [1], event window
-			// [12: 16], event-x/y [24: 28] (window-relative), state [28: 30]
-			wid := binary.BigEndian.Uint32(ev.data[12:16])
+		case 4, 5: // ButtonPress/Release: detail [1], event window [4: 8],
+			// event-x/y [16: 20] (window-relative), state [24: 26] (low byte [25])
+			wid := binary.BigEndian.Uint32(ev.data[4:8])
 			detail := ev.data[1]
-			x := int(int16(binary.BigEndian.Uint16(ev.data[24:26])))
-			y := int(int16(binary.BigEndian.Uint16(ev.data[26:28])))
+			x := int(int16(binary.BigEndian.Uint16(ev.data[16:18])))
+			y := int(int16(binary.BigEndian.Uint16(ev.data[18:20])))
 			if w := p.windowByXID(wid); w != nil {
-				w.dispatchButton(code == 4, detail, x, y, ev.data[28])
+				w.dispatchButton(code == 4, detail, x, y, ev.data[25])
 			}
-		case 6: // MotionNotify: event window [12: 16], event-x/y [24: 28]
-			wid := binary.BigEndian.Uint32(ev.data[12:16])
-			x := int(int16(binary.BigEndian.Uint16(ev.data[24:26])))
-			y := int(int16(binary.BigEndian.Uint16(ev.data[26:28])))
+		case 6: // MotionNotify: event window [4: 8], event-x/y [16: 20]
+			wid := binary.BigEndian.Uint32(ev.data[4:8])
+			x := int(int16(binary.BigEndian.Uint16(ev.data[16:18])))
+			y := int(int16(binary.BigEndian.Uint16(ev.data[18:20])))
 			if w := p.windowByXID(wid); w != nil {
-				w.dispatchMotion(x, y, ev.data[28])
+				w.dispatchMotion(x, y, ev.data[25])
 			}
-		case 2, 3: // KeyPress/KeyRelease: keycode [1], event window [12: 16],
-			// state [28: 30]
-			wid := binary.BigEndian.Uint32(ev.data[12:16])
+		case 2, 3: // KeyPress/KeyRelease: keycode [1], event window [4: 8],
+			// state [24: 26] (low byte [25])
+			wid := binary.BigEndian.Uint32(ev.data[4:8])
 			detail := ev.data[1]
-			state := ev.data[28]
+			state := ev.data[25]
 			if w := p.windowByXID(wid); w != nil {
 				w.dispatchKey(code == 2, detail, state)
 			}
@@ -875,18 +962,24 @@ func (p *Platform) OpenWindow(options platform.WindowOptions, callbacks platform
 	if err != nil {
 		return nil, err
 	}
+	clientDecorations := options.WindowDecorations != nil &&
+		*options.WindowDecorations == platform.DecorationsClient
+	if clientDecorations {
+		p.conn.setClientDecorations(wid)
+	}
 	gc, err := p.conn.CreateGC(wid)
 	if err != nil {
 		return nil, err
 	}
 	w := &Window{
-		platform:  p,
-		xid:       wid,
-		gc:        gc,
-		size:      size,
-		scale:     1,
-		callbacks: callbacks,
-		atlas:     render.NewAtlas(),
+		platform:          p,
+		xid:               wid,
+		gc:                gc,
+		size:              size,
+		scale:             1,
+		callbacks:         callbacks,
+		atlas:             render.NewAtlas(),
+		clientDecorations: clientDecorations,
 	}
 	p.mu.Lock()
 	p.windows[wid] = w

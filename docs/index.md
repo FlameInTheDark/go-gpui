@@ -24,7 +24,7 @@ back or jump straight to the part you need.
 | Text, fonts and text input | [Text and fonts](text.md) |
 | Custom drawing and images | [Rendering](rendering.md) |
 | Transitions, springs and frame animation | [Animation](animation.md) |
-| Native backends, dialogs and the clipboard | [Platforms](platform.md) |
+| Native backends, dialogs, webviews and the clipboard | [Platforms](platform.md) |
 | Test a UI without a display | [Testing](testing.md) |
 | Understand the frame pipeline | [Architecture](architecture.md) |
 | Make an app fast | [Performance](performance.md) |
@@ -119,8 +119,7 @@ package and a few subpackages.
 | `motion`, `spring` | `.../motion`, `.../spring` | [Animation](animation.md) |
 | `gestures` | `.../gestures` | [Events](events.md#touch-and-gestures) |
 
-Widgets such as buttons, inputs, trees and dialogs are not part of this module.
-They live in the companion `go-gpui-kit` module, which is documented separately.
+Widgets such as buttons, inputs, trees and dialogs are not part of this module:
 go-gpui provides the primitives those widgets are assembled from.
 
 ## Conventions used in this documentation

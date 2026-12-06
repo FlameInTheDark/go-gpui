@@ -185,7 +185,13 @@ func (a *Anchored) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 		}
 	} else if a.anchor != nil {
 		if el := lookupAnchor(w, a.anchor); el != nil {
-			if b := w.ElementBounds(el); b.Size.Width.AsF32() > 0 || b.Size.Height.AsF32() > 0 {
+			// A registered anchor in this frame's tree resolves even at
+			// zero size: the invisible ghost anchors overlays use are
+			// points (0x0 at the trigger edge), and their origin is the
+			// placement point. (The anchor must be rendered earlier in
+			// tree order than the Anchored so its bounds are recorded.)
+			if _, ok := w.NodeOf(el); ok {
+				b := w.ElementBounds(el)
 				p := anchorCornerPoint(a.corner, b)
 				anchorPoint = &p
 			}

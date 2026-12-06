@@ -166,6 +166,7 @@ properties without a generated forwarder.
 | `NewSurface()` | `*Surface` | [Rendering](rendering.md#images) |
 | `NewSvg(path)`, `NewSvgFromData(data)` | `*Svg` | [Rendering](rendering.md#svg) |
 | `NewCanvas(prepaint, paint)` | `*Canvas` | [Rendering](rendering.md#canvas) |
+| `NewWebView()` | `*WebView` | [Elements](elements.md#webview) |
 | `NewList(count, renderItem)` | `*List` | [Elements](elements.md#lists) |
 | `NewUniformList(count, renderItem)` | `*UniformList` | [Elements](elements.md#lists) |
 | `NewListState()`, `NewListWithState` | list state | [Elements](elements.md#external-list-state) |
@@ -271,6 +272,7 @@ forwarder.
 | Input | `MouseDownEvent`, `MouseUpEvent`, `MouseMoveEvent`, `MouseExitEvent`, `ScrollEvent`, `ScrollDelta`, `KeyDownEvent`, `KeyUpEvent`, `ModifiersChangedEvent`, `CompositionEvent`, `FileDropEvent`, `TouchEvent`, `TouchDragEvent`, `PinchEvent`, `LongPressEvent`, `BackGestureEvent` | [Events](events.md) |
 | Enums | `MouseButton`, `MouseCursorStyle`, `ScrollSource`, `TouchPhase`, `CompositionPhase`, `FileDropKind`, `NavigationDirection`, `BackGesturePhase` | [Events](events.md) |
 | System services | `ClipboardItem`, `Notification`, `FileDialogOptions` | [Platforms](platform.md#clipboard) |
+| Webviews | `WebView`, `WebViewProvider` | [Platforms](platform.md#native-webviews) |
 | Results | `DispatchEventResult`, `RenderImage` | [Testing](testing.md) |
 
 `platform/auto` exports `New() (Platform, error)`. `platform/headless` exports

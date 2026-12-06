@@ -78,6 +78,7 @@ var (
 	procToUnicode              = user32.NewProc("ToUnicode")
 	procGetMessageTime         = user32.NewProc("GetMessageTime")
 	procGetDpiForWindow        = user32.NewProc("GetDpiForWindow")
+	procVirtualQuery           = kernel32.NewProc("VirtualQuery")
 	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
 	procOpenClipboard          = user32.NewProc("OpenClipboard")
 	procCloseClipboard         = user32.NewProc("CloseClipboard")
@@ -194,6 +195,7 @@ const (
 	WM_POINTERDOWN          = 0x0246
 	WM_POINTERUPDATE        = 0x0247
 	WM_POINTERUP            = 0x0248
+	WM_SETCURSOR            = 0x0020
 	WM_NCCALCSIZE           = 0x0083
 	WM_NCHITTEST            = 0x0084
 	WM_NCACTIVATE           = 0x0086
@@ -408,6 +410,51 @@ type MSG struct {
 }
 
 type RECT struct{ Left, Top, Right, Bottom int32 }
+
+// memoryBasicInfo is MEMORY_BASIC_INFORMATION (x64 layout) as filled
+// by VirtualQuery.
+type memoryBasicInfo struct {
+	BaseAddress       uintptr
+	AllocationBase    uintptr
+	AllocationProtect uint32
+	PartitionId       uint16
+	RegionSize        uintptr
+	State             uint32
+	Protect           uint32
+	Type              uint32
+}
+
+const (
+	memCommit     = 0x1000
+	pageNoAccess  = 0x01
+	pageReadonly  = 0x02
+	pageReadWrite = 0x04
+	pageWriteCopy = 0x08
+	pageExecRead  = 0x20
+	pageExecRw    = 0x40
+	pageExecWc    = 0x80
+)
+
+// readableMemory reports whether addr points into committed, readable
+// memory. It validates WM_DPICHANGED's lParam before dereferencing:
+// that message is not only sent by the system (with a real RECT*):
+// a WebView2 controller in the window also sends it with placeholder
+// parameters (see the WM_DPICHANGED handler in wndProc).
+func readableMemory(addr uintptr) bool {
+	if addr == 0 {
+		return false
+	}
+	var mbi memoryBasicInfo
+	r, _, _ := procVirtualQuery.Call(addr, uintptr(unsafe.Pointer(&mbi)), unsafe.Sizeof(mbi))
+	if r == 0 || mbi.State != memCommit {
+		return false
+	}
+	switch mbi.Protect & 0xFF {
+	case pageReadonly, pageReadWrite, pageWriteCopy, pageExecRead, pageExecRw, pageExecWc:
+		return true
+	}
+	return false
+}
 
 // WINDOWPLACEMENT records a window's restore position (winuser.h); all
 // fields are 4 bytes on both 32- and 64-bit.
@@ -897,17 +944,22 @@ func (p *Platform) SetCursor(style platform.MouseCursorStyle) {
 	procSetCursor.Call(h)
 }
 
-// applyCursor reasserts the last requested shape. Called from WM_MOUSEMOVE:
-// the window class registers no class cursor, so the system cannot restore
-// the shape itself and it must be set on every move (SetCursor with the
-// shared HCURSOR is a handle store, not a load).
+// applyCursor reasserts the last requested shape. Called from WM_MOUSEMOVE
+// and WM_SETCURSOR: the window class registers no class cursor, so the
+// system cannot restore the shape itself and it must be set on every move
+// (SetCursor with the shared HCURSOR is a handle store, not a load). When
+// no shape was requested yet, the default arrow is installed instead of
+// leaving whatever the frame hit test last set (a resize cursor entering
+// at a corner would otherwise stick for the whole client area).
 func (p *Platform) applyCursor() {
 	p.mu.Lock()
 	h := p.cursorHandle
 	p.mu.Unlock()
 	if h != 0 {
 		procSetCursor.Call(h)
+		return
 	}
+	p.SetCursor(platform.CursorDefault)
 }
 
 // OpenURL opens a URL with the system handler (open_url:
@@ -1568,6 +1620,18 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 			return HTCLIENT
 		}
+	case WM_SETCURSOR:
+		// Inside the client area the cursor shape is app-owned (hover
+		// styles resolve per frame): reassert the last requested shape
+		// and claim the message, instead of letting DefWindowProc keep
+		// whatever the non-client hit test set — without this, entering
+		// at a corner leaves the resize cursor stuck over the whole
+		// client area until some hover changes the request. Non-client
+		// hit tests (real resize borders, caption) keep system handling.
+		if w != nil && lParam&0xFFFF == HTCLIENT {
+			w.p.applyCursor()
+			return 1
+		}
 	case WM_NCACTIVATE:
 		// Frameless (custom decorations): DefWindowProc paints the
 		// removed standard frame on activation changes — always on
@@ -1592,6 +1656,7 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 		unregisterWindow(hwnd)
 		if w != nil {
 			w.closed = true
+			w.closeWebViews()
 			if w.gpu != nil && !w.painting {
 				w.gpu.Close()
 				w.gpu = nil
@@ -1662,15 +1727,31 @@ func wndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 	case WM_DPICHANGED:
 		if w != nil {
-			dpi := int32(wParam & 0xFFFF)
-			w.scaleChanged(float32(dpi) / USER_DEFAULT_SCREEN_DPI)
+			dpiX := int32(wParam & 0xFFFF)
+			dpiY := int32((wParam >> 16) & 0xFFFF)
+			// A WebView2 controller in this window sends bogus
+			// WM_DPICHANGED messages with placeholder parameters:
+			// while being created (observed wParam=1) and when its
+			// context menu opens on right-click (observed
+			// wParam=0x204 with a packed-point lParam that is not a
+			// RECT* — dereferencing it faults). Real system messages
+			// pack the same DPI in both words (at most 500% = 480 DPI)
+			// and point at a readable RECT; anything else is ignored
+			// rather than applied or dereferenced.
+			if dpiX < 24 || dpiX > 480 || (dpiY != 0 && dpiY != dpiX) {
+				return 0
+			}
+			w.scaleChanged(float32(dpiX) / USER_DEFAULT_SCREEN_DPI)
 			// Apply the suggested window rect: keeps the logical size
 			// constant across monitor moves.
-			if rect := (*RECT)(ptrFromUintptr(lParam)); rect != nil {
-				procSetWindowPos.Call(uintptr(hwnd), 0,
-					uintptr(rect.Left), uintptr(rect.Top),
-					uintptr(rect.Right-rect.Left), uintptr(rect.Bottom-rect.Top),
-					SWP_NOZORDER|SWP_NOACTIVATE)
+			if readableMemory(lParam) {
+				rect := (*RECT)(ptrFromUintptr(lParam))
+				if width, height := rect.Right-rect.Left, rect.Bottom-rect.Top; width > 0 && width <= 32768 && height > 0 && height <= 32768 {
+					procSetWindowPos.Call(uintptr(hwnd), 0,
+						uintptr(rect.Left), uintptr(rect.Top),
+						uintptr(width), uintptr(height),
+						SWP_NOZORDER|SWP_NOACTIVATE)
+				}
 			}
 		}
 		return 0

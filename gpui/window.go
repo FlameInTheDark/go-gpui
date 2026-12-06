@@ -2,6 +2,7 @@ package gpui
 
 import (
 	"cmp"
+	"errors"
 	"image"
 	"image/color"
 	"reflect"
@@ -272,6 +273,10 @@ type Window struct {
 	// cursorApplier applies the resolved cursor to the OS pointer (
 	// cx.platform.set_cursor_style).
 	cursorApplier func(platform.MouseCursorStyle)
+
+	// openURL opens a URL with the system handler (cx.open_url); wired by
+	// OpenView/OpenWindow from the application platform.
+	openURL       func(string) error
 	lastCursor    style.CursorStyle
 	cursorApplied bool
 
@@ -457,6 +462,16 @@ func (w *Window) App() *app.App { return w.app }
 // PlatformWindow returns the platform window.
 func (w *Window) PlatformWindow() platform.PlatformWindow { return w.plat }
 
+// OpenURL opens url with the system browser or handler (cx.open_url), for
+// example from a link menu item. It returns an error when the window was
+// not created through [OpenView]/[OpenWindow] (no platform opener wired).
+func (w *Window) OpenURL(url string) error {
+	if w.openURL == nil {
+		return errors.New("gpui: OpenURL unavailable: window has no platform opener")
+	}
+	return w.openURL(url)
+}
+
 // TextSystem returns the text system.
 func (w *Window) TextSystem() *text.System { return w.text }
 
@@ -608,6 +623,27 @@ func (w *Window) WithContentMask(mask geometry.Bounds[geometry.Pixels], f func()
 	f()
 }
 
+// WithContentMaskExact runs f with the clip replaced by mask (not
+// intersected). Deferred overlays prepaint at the window level, outside
+// every ancestor clip (a popup inside a scroll container must not inherit
+// the container's mask).
+func (w *Window) WithContentMaskExact(mask geometry.Bounds[geometry.Pixels], f func()) {
+	prev := w.contentMask
+	w.contentMask = mask
+	defer func() { w.contentMask = prev }()
+	f()
+}
+
+// windowMask returns the full-window clip used for deferred draws, which
+// paint at the window level regardless of ancestor masks.
+func (w *Window) windowMask() geometry.Bounds[geometry.Pixels] {
+	size := w.LogicalContentSize()
+	if size.Width.AsF32() <= 0 || size.Height.AsF32() <= 0 {
+		size = geometry.SizePixels(800, 600)
+	}
+	return geometry.Bounds[geometry.Pixels]{Size: size}
+}
+
 // ScaledContentMask converts the current clip to scene space.
 func (w *Window) ScaledContentMask() render.ContentMask {
 	return render.ContentMask{Bounds: geometry.ScaleBounds(w.contentMask, w.ScaleFactor())}
@@ -681,6 +717,25 @@ func (w *Window) CurrentElementID() GlobalElementId {
 // is the common case (state lookup) and avoids copying the id slice that
 // CurrentElementID performs for callers that need the full path later.
 func (w *Window) CurrentElementIDHash() uint64 { return w.idPath.currentHash() }
+
+// WithElementIDPath runs f with the element id path replaced by the given
+// path (one captured with [Window.CurrentElementID] during prepaint). The
+// deferred-overlay pass repaints subtrees outside the main paint walk —
+// with an empty id path their element state (focus handles, scroll
+// offsets) would resolve under the wrong key — so it restores the path
+// captured at prepaint instead.
+func (w *Window) WithElementIDPath(path GlobalElementId, f func()) {
+	prevIDs, prevHashs := w.idPath.ids, w.idPath.hashs
+	w.idPath.ids = append([]ElementId(nil), path.ids...)
+	w.idPath.hashs = make([]uint64, len(path.ids))
+	var h uint64
+	for i, id := range path.ids {
+		h = ExtendPathHash(h, id)
+		w.idPath.hashs[i] = h
+	}
+	defer func() { w.idPath.ids, w.idPath.hashs = prevIDs, prevHashs }()
+	f()
+}
 
 // ---------------------------------------------------------------------------
 // Element state (per-frame handoff)
@@ -1194,13 +1249,15 @@ func (w *Window) paintDeferred() {
 }
 
 // DeferDraw schedules an element to prepaint/paint after the main tree
-// (popovers, tooltips).
+// (popovers, tooltips). Deferred draws paint at the window level: the
+// recorded clip is the full window, never an ancestor's (possibly
+// scroll-container) mask.
 func (w *Window) DeferDraw(e Element, offset geometry.Point[geometry.Pixels], priority int) {
 	w.deferredDraws = append(w.deferredDraws, deferredDraw{
 		priority:  priority,
 		element:   e,
 		offset:    offset,
-		mask:      w.contentMask,
+		mask:      w.windowMask(),
 		textStyle: w.textStyle,
 		remSize:   w.remSize,
 	})

@@ -156,6 +156,16 @@ type Window struct {
 	lastImage    *render.RenderImage
 	framebuffer  software.Framebuffer
 	inputHandler platform.InputHandler
+	maximized    bool
+}
+
+// SetCursor applies a cursor shape (no-op on the headless platform, which
+// has no real pointer). gpui.Window sniff-installs it as the cursor
+// applier, uniformly across platforms.
+func (w *Window) SetCursor(style platform.MouseCursorStyle) {
+	if w.parent != nil {
+		w.parent.SetCursor(style)
+	}
 }
 
 // SetTitle sets the title.
@@ -189,8 +199,8 @@ func (w *Window) BackgroundAppearance() platform.WindowBackgroundAppearance {
 	return platform.BackgroundOpaque
 }
 
-// IsMaximized reports false.
-func (w *Window) IsMaximized() bool { return false }
+// IsMaximized reports the tracked maximized state (see ToggleMaximize).
+func (w *Window) IsMaximized() bool { return w.maximized }
 
 // ToggleFullscreen is a no-op.
 func (w *Window) ToggleFullscreen() {}
@@ -366,11 +376,22 @@ func (p *Platform) CaptureDisplay(displayID uint32) (image.Image, bool) {
 func (p *Platform) SetCursor(style platform.MouseCursorStyle) {}
 
 // SupportsCustomDecorations reports client-side decorations (headless
-// windows have no frame at all).
-func (w *Window) SupportsCustomDecorations() bool { return false }
+// windows have no frame at all, so the app draws everything).
+func (w *Window) SupportsCustomDecorations() bool { return true }
+
+// Decorations implements platform.DecorationsQuerier.
+func (w *Window) Decorations() platform.WindowDecorations {
+	return platform.DecorationsClient
+}
+
+// WindowControls implements platform.WindowControlsQuerier.
+func (w *Window) WindowControls() platform.WindowControls {
+	return platform.WindowControls{Minimize: true, Maximize: true, Fullscreen: true, WindowMenu: true}
+}
 
 // StartWindowDrag is a no-op (no window manager).
 func (w *Window) StartWindowDrag() {}
 
-// ToggleMaximize is a no-op.
-func (w *Window) ToggleMaximize() {}
+// ToggleMaximize flips the tracked maximized state so tests can
+// observe maximize/restore behavior (no real window is resized).
+func (w *Window) ToggleMaximize() { w.maximized = !w.maximized }

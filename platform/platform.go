@@ -705,6 +705,76 @@ type EventLoopBackend interface {
 	RunsEventLoop() bool
 }
 
+// WebView is a native webview controller hosted inside a platform window
+// (WebView2 on Windows, WebKitGTK on Linux/X11). Bounds are in logical
+// pixels relative to the window's client area; the implementation
+// converts to physical pixels with the supplied scale factor. All
+// methods must be called on the UI thread.
+type WebView interface {
+	Navigate(url string) error
+	NavigateToString(html string) error
+	Focus() error
+	GoBack() error
+	GoForward() error
+	Reload() error
+	SetBounds(bounds geometry.Bounds[geometry.Pixels], scale float32)
+	SetVisible(v bool)
+	SetZoom(zoom float64) error
+	Zoom() float64
+	Source() (string, error)
+	Title() (string, error)
+	CanGoBack() (bool, error)
+	CanGoForward() (bool, error)
+	ExecuteScript(script string, cb func(result string, err error))
+	PostMessage(text string) error
+	SetNavigationCompletedHandler(f func(url string, success bool))
+	SetWebMessageHandler(f func(message, source string))
+	// SetNavigationStartingHandler registers the navigation policy hook:
+	// returning false cancels the navigation (the page does not load).
+	SetNavigationStartingHandler(f func(url string) bool)
+	// SetNewWindowHandler registers the window.open hook: returning true
+	// means the request was handled (the host navigated its own view) and
+	// no new browser window should be opened by the engine.
+	SetNewWindowHandler(f func(url string) bool)
+	Close()
+}
+
+// WebViewProvider is an optional capability of [PlatformWindow]
+// implementations that can host a native webview: the Windows backend
+// (WebView2 via a WebView2Loader.dll resolved next to the host
+// executable — the application's packaging choice; the runtime is
+// in-box and nothing is shipped or downloaded by go-gpui) and the
+// X11 backend (WebKitGTK, loaded at runtime via purego; unavailable
+// when GTK/WebKitGTK is not installed).
+type WebViewProvider interface {
+	CreateWebView() (WebView, error)
+}
+
+// WindowControls reports which caption controls the window manager
+// honors for a window (a tiling compositor may support neither
+// minimize nor maximize). Backends that cannot tell report all true.
+type WindowControls struct {
+	Minimize   bool
+	Maximize   bool
+	Fullscreen bool
+	WindowMenu bool
+}
+
+// DecorationsQuerier is an optional capability of [PlatformWindow]
+// implementations that can report whether the window is drawn with
+// client-side decorations (the app's own title bar) or the window
+// manager's server-side frame.
+type DecorationsQuerier interface {
+	Decorations() WindowDecorations
+}
+
+// WindowControlsQuerier is an optional capability of
+// [PlatformWindow] implementations that can report which caption
+// controls the window manager honors.
+type WindowControlsQuerier interface {
+	WindowControls() WindowControls
+}
+
 // GestureTuningOptions mirrors the gestures package's tuning knobs without
 // importing it (the platform package cannot depend on gestures because
 // gestures depends on platform; the window converts between them).

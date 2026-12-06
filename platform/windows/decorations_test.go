@@ -6,6 +6,8 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"github.com/FlameInTheDark/go-gpui/platform"
 )
 
 // Regression tests for client-side (custom) window decorations: the native
@@ -165,6 +167,23 @@ func TestNCCalcSizeWParamZero(t *testing.T) {
 	}
 	if rc != proposed {
 		t.Fatalf("wParam=0 modified the rect: got %v, want %v (the proposed client rect must stand)", rc, proposed)
+	}
+}
+
+// TestDecorationsQueryReportsCreationMode pins the
+// platform.DecorationsQuerier answer: it mirrors the mode the window
+// was created with so title-bar widgets can hide their own caption
+// controls under server decorations instead of duplicating the OS set.
+func TestDecorationsQueryReportsCreationMode(t *testing.T) {
+	if got := registerTestWindow(t, false).Decorations(); got != platform.DecorationsServer {
+		t.Fatalf("Decorations() = %v, want server", got)
+	}
+	if got := registerTestWindow(t, true).Decorations(); got != platform.DecorationsClient {
+		t.Fatalf("Decorations() = %v, want client", got)
+	}
+	wc := registerTestWindow(t, true).WindowControls()
+	if !wc.Minimize || !wc.Maximize || !wc.Fullscreen || !wc.WindowMenu {
+		t.Fatalf("WindowControls() = %+v, want all true on Win32", wc)
 	}
 }
 

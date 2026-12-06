@@ -65,16 +65,16 @@ testing a fix; depend on a tagged release for anything you ship.
 
 ## Local development
 
-The two modules are developed side by side. `go-gpui-kit` imports the core
-module through a local `replace`:
+To develop against unreleased code, check this repository out side by side
+with your project and import it through a local `replace` in your `go.mod`:
 
 ```go
 replace github.com/FlameInTheDark/go-gpui => ../go-gpui
 ```
 
-A `go.work` file at the repository root joins them, so `go build ./...` and
-`go test ./...` work in either module without publishing a version. Remember to
-run commands from inside the module you are changing.
+A `go.work` file in your workspace joins the two checkouts, so
+`go build ./...` and `go test ./...` work without publishing a version.
+Remember to run commands from inside the module you are changing.
 
 ## Compatibility
 
@@ -84,8 +84,6 @@ run commands from inside the module you are changing.
 - The public API is the exported identifiers of the module's packages.
   `internal` packages and packages under `platform/internal` are not part of the
   contract.
-- The `go-gpui-kit` module has its own release cadence and pins a `go-gpui`
-  version. A kit release that needs a newer core is annotated in its notes.
 
 ## Reporting a release problem
 

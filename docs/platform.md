@@ -246,6 +246,92 @@ if ok {
 This is useful for screenshot tools and tutorials. It is unrelated to
 `w.RenderToImage()`, which captures the application's own frame.
 
+## Native webviews
+
+Some backends can host a real browser engine inside a window:
+WebView2 on Windows, WebKitGTK on Linux/X11. The capability is
+optional — a `platform.PlatformWindow` may implement
+`platform.WebViewProvider` (`CreateWebView() (WebView, error)`), and
+the `elements.WebView` leaf element drives it:
+
+```go
+web := elements.NewWebView() // create once, reuse every frame
+web.StyleRef().Size_Full()
+web.SetNavigationCompletedHandler(func(url string, success bool) {
+	// a document finished loading (or failed, success == false)
+})
+web.SetWebMessageHandler(func(message, source string) {
+	// text a page posted with window.ipc.postMessage(text)
+})
+_ = web.Navigate("https://example.com") // queued until the controller exists
+
+// in the render function:
+frame.Child(web)
+```
+
+`WebView` (the element) participates in layout like any element.
+During prepaint it creates the native controller on first use (when
+the platform window implements `WebViewProvider`), syncs the
+controller bounds to the element bounds intersected with the content
+mask, and toggles visibility with it. Painting is a no-op: the
+native child window paints itself, **above** GPUI content in its
+bounds — overlays do not appear over the page on Windows. Keep one
+`elements.WebView` per page, reuse it across frames, and call
+`Close()` when it goes away for good (closing the window also tears
+its webviews down). `Err()` reports why no native view is available;
+`Available()` reports whether a controller exists. Navigation calls
+made before the controller is ready are queued (latest URL wins).
+
+The `platform.WebView` interface mirrors the native APIs: `Navigate`,
+`NavigateToString`, `GoBack`, `GoForward`, `Reload`, `SetBounds`,
+`SetVisible`, `SetZoom`/`Zoom`, `Source`, `Title`, `CanGoBack`,
+`CanGoForward`, `ExecuteScript` (callback receives the
+JSON-encoded result), `PostMessage`, `Focus`, `Close`, plus three
+handler hooks: navigation completed, web messages, and
+`SetNavigationStartingHandler` (return false to cancel a navigation —
+initial loads, link clicks, redirects) and
+`SetNewWindowHandler` (return true when the host handled a
+`window.open` request itself, so no extra browser window opens).
+Pages reach the host through `window.ipc.postMessage(text)`, which
+both backends install. All methods must be called on the UI thread,
+like every other platform call.
+
+### Deploying on Windows
+
+The Evergreen WebView2 Runtime is required (in-box on Windows 11).
+go-gpui ships no loader binary and downloads nothing; the
+environment factory is resolved at runtime in this order:
+
+1. `$GO_GPUI_WEBVIEW2_CLIENT_DLL` — explicit path to a
+   `WebView2Loader.dll`.
+2. `WebView2Loader.dll` next to your executable — the standard
+   Microsoft deployment. To enable the native view, copy Microsoft's
+   redistributable x64 loader (from the `Microsoft.Web.WebView2`
+   NuGet package, `build\native\x64\WebView2Loader.dll`, or the
+   WebView2 SDK) next to your `.exe` in your own build/packaging.
+3. `$WEBVIEW2_BROWSER_EXECUTABLE_FOLDER\WebView2Loader.dll`.
+
+Without a loader, `CreateWebView` fails and `WebView.Err()` reports
+it; render a fallback (text, an error page, or a companion widget
+library's rendered webview) in that case. Also set
+`GPUI_DISABLE_DIRECT_COMPOSITION=true` in the environment before
+opening windows that host a webview: the DirectComposition
+presentation path used by transparent/blurred windows covers native
+child views (opaque windows already present through the HWND swap
+chain).
+
+### Deploying on Linux
+
+The X11 backend embeds WebKitGTK (a `WebKitWebView` in a `GtkPlug`
+attached to a child X11 window), loading GTK 3 and WebKitGTK 4.1 at
+runtime via purego — install the distro runtime packages (for
+example Debian/Ubuntu: `libwebkit2gtk-4.1-0` and `libgtk-3-0`). The
+auto backend prefers X11, so Wayland desktops get the native view
+under XWayland. On a pure Wayland session there is no cross-client
+surface embedding (the same limitation as other toolkits): the
+Wayland backend's `CreateWebView` returns an explicit error and
+applications use their fallback. The BSDs have no native backend.
+
 ## Cursors
 
 Elements request a cursor while hovered; the window resolves the request and
@@ -272,6 +358,7 @@ through its result rather than a separate capability table:
 | Display capture | `ok` from `CaptureDisplay` | Use `w.RenderToImage()` for the app's own frame. |
 | URL opening | Error from `OpenURL` | Copy the URL to the clipboard. |
 | Fullscreen and maximize | Window state queries | The call is a no-op on backends without a concept of it. |
+| Native webview | `pw.(platform.WebViewProvider)`, `elements.WebView.Err()` | Rendered fallback content, or an error page. See [Native webviews](#native-webviews). |
 
 The headless backend implements the deterministic subset: windows, input,
 drawing and an in-memory clipboard. Dialogs report cancelled, display capture
@@ -347,6 +434,9 @@ The Windows, X11 and Wayland backends read a few variables for diagnosis and tun
 | `GPUI_FONTS_GAMMA` | Font gamma used by the D3D11 and Vulkan text paths. |
 | `GPUI_FONTS_GRAYSCALE_CONTRAST` | Grayscale text contrast. |
 | `GPUI_FONTS_SUBPIXEL_CONTRAST` | Subpixel text contrast. |
+| `GPUI_DISABLE_DIRECT_COMPOSITION` | Windows: `true`/`1` presents every window through the HWND swap chain instead of DirectComposition — required for native webviews to render. |
+| `GO_GPUI_WEBVIEW2_CLIENT_DLL` | Windows: explicit path to the `WebView2Loader.dll` used for native webviews. |
+| `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` | Windows: folder searched for `WebView2Loader.dll` when the executable directory has none. |
 
 These are backend details, not API. An application should behave the same on
 every renderer; use them to diagnose a machine-specific problem.

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -30,6 +31,29 @@ const (
 	gpuRetryTimer         = 6
 	gpuRetryDelayMS       = 1000
 )
+
+var directCompositionDisabledOnce sync.Once
+var directCompositionDisabled bool
+
+// disableDirectComposition reports whether GPUI_DISABLE_DIRECT_COMPOSITION
+// was set (to "true" or "1") in the environment. A native child window
+// such as a WebView2 controller cannot composite with the
+// DirectComposition presentation path used by transparent windows, so
+// apps hosting one set this variable (as gpui-webview's Windows example
+// does) and every window presents through the plain HWND swap chain.
+func disableDirectComposition() bool {
+	directCompositionDisabledOnce.Do(func() {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv("GPUI_DISABLE_DIRECT_COMPOSITION")))
+		directCompositionDisabled = v == "true" || v == "1"
+	})
+	return directCompositionDisabled
+}
+
+// compositionTransparent resolves the presentation mode for a window:
+// transparent/blurred windows compose unless composition was disabled.
+func (w *Window) compositionTransparent() bool {
+	return w.bgAppearance != platform.BackgroundOpaque && !disableDirectComposition()
+}
 
 // Window is a win32 platform window. Layout, hit-testing and mouse input
 // operate in logical pixels (platform convention); the client area, the
@@ -63,6 +87,10 @@ type Window struct {
 	// bgAppearance is the window's compositing mode (opaque windows use
 	// the hwnd swap chain; transparent/blurred ones use composition).
 	bgAppearance platform.WindowBackgroundAppearance
+
+	// webviews are the native WebView2 controllers hosted in this
+	// window; closed when the window is destroyed (see webview.go).
+	webviews []*webView2
 
 	// gpu presents via Direct3D 11 (nil until the first WM_PAINT, or on
 	// init failure -> GDI fallback).
@@ -292,6 +320,20 @@ func (w *Window) Minimize() { procShowWindow.Call(uintptr(w.hwnd), SW_MINIMIZE) 
 // window was created with.
 func (w *Window) SupportsCustomDecorations() bool { return w.customDecorations }
 
+// Decorations implements platform.DecorationsQuerier.
+func (w *Window) Decorations() platform.WindowDecorations {
+	if w.customDecorations {
+		return platform.DecorationsClient
+	}
+	return platform.DecorationsServer
+}
+
+// WindowControls implements platform.WindowControlsQuerier: the
+// Win32 caption supports every control.
+func (w *Window) WindowControls() platform.WindowControls {
+	return platform.WindowControls{Minimize: true, Maximize: true, Fullscreen: true, WindowMenu: true}
+}
+
 // StartWindowDrag begins a native move gesture from the app's custom
 // title bar: releasing the capture and sending WM_NCLBUTTONDOWN with
 // HTCAPTION makes DefWindowProc run the modal drag loop (the window
@@ -308,6 +350,16 @@ func (w *Window) ToggleMaximize() {
 		procShowWindow.Call(uintptr(w.hwnd), SW_RESTORE)
 	} else {
 		procShowWindow.Call(uintptr(w.hwnd), SW_MAXIMIZE)
+	}
+}
+
+// SetCursor applies a system cursor shape to this window's pointer
+// (platform.set_cursor_style). gpui.Window sniff-installs this as its
+// cursor applier (Window.reset_cursor_style), so apps need no extra
+// wiring for hover cursors to reach the OS.
+func (w *Window) SetCursor(style platform.MouseCursorStyle) {
+	if w.p != nil {
+		w.p.SetCursor(style)
 	}
 }
 
@@ -408,7 +460,7 @@ func (w *Window) ensureGPU(cw, ch int) {
 		return
 	}
 	w.gpuTried = true
-	gpu, err := newD3D11Renderer(w.hwnd, cw, ch, w.bgAppearance != platform.BackgroundOpaque)
+	gpu, err := newD3D11Renderer(w.hwnd, cw, ch, w.compositionTransparent())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "go-gpui: Direct3D 11 unavailable ("+err.Error()+"); using software rendering")
 		logRenderer("software (GDI)")
@@ -452,7 +504,7 @@ func (w *Window) paintFrame(hdc syscall.Handle) {
 		return
 	}
 	if w.gpu != nil {
-		transparent := w.bgAppearance != platform.BackgroundOpaque
+		transparent := w.compositionTransparent()
 		rerr := w.gpu.Render(w.lastScene, w.sceneVersion, w.atlas, cw, ch, transparent)
 		if rerr == nil || w.closed {
 			return

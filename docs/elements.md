@@ -35,6 +35,7 @@ most UI, and `Canvas` covers custom drawing. The section
 | `SvgFromData` | `elements.NewSvgFromData(data)` | SVG from bytes. |
 | `Surface` | `elements.NewSurface(img)` | Low-level image surface (object fit, grayscale). |
 | `Canvas` | `elements.NewCanvas(prepaint, paint)` | Custom drawing callbacks. |
+| `WebView` | `elements.NewWebView()` | Native webview leaf (WebView2/WebKitGTK where the backend provides one). |
 | `List` | `elements.NewList(n, render)` | Variable-height virtualized list. |
 | `UniformList` | `elements.NewUniformList(n, render)` | Fixed-height virtualized list. |
 | `Anchored` | `elements.NewAnchored(child)` | Position a child relative to an anchor or the pointer. |
@@ -330,6 +331,35 @@ The paint callback can emit primitives directly through the window:
 `PaintQuad`, `PaintPath`, `PaintImage`, `PaintGlyph`, `PaintDropShadow`, or draw
 into `w.Scene()`. This is the supported escape hatch for charts, waveform views
 and other custom visuals. See [Rendering](rendering.md).
+
+## WebView
+
+`WebView` is a stateful leaf element hosting a native webview
+controller inside the window (WebView2 on Windows, WebKitGTK on
+Linux/X11). Create one element per webview, reuse it across frames,
+size it with `StyleRef` (for example `Size_Full()` inside a flex
+container), and call its navigation methods whenever needed:
+
+```go
+web := elements.NewWebView()
+web.StyleRef().Size_Full()
+_ = web.Navigate("https://example.com") // queued until the controller exists
+web.SetNavigationCompletedHandler(func(url string, success bool) { /* loaded */ })
+web.SetWebMessageHandler(func(message, source string) {
+	// window.ipc.postMessage(text) from the page
+})
+```
+
+During prepaint the element creates the controller (when the
+platform window implements `platform.WebViewProvider`), syncs its
+bounds to the painted bounds intersected with the content mask, and
+toggles visibility with them; painting is a no-op because the native
+child window paints itself above GPUI content. `Err()` reports why
+no native view is available on this platform and `Available()`
+whether a controller exists; `Close()` tears it down. Deployment
+requirements per OS (loader DLL next to your executable on Windows,
+GTK/WebKitGTK packages on Linux, Wayland falling back to XWayland)
+are covered in [Platforms](platform.md#native-webviews).
 
 ## Lists
 
