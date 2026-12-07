@@ -18,18 +18,29 @@ func comVTable(iface uintptr) uintptr {
 // the first argument; callers do not pass it themselves).
 // Native out-parameters passed as uintptr must not point into a Go stack
 // that can move while preparing the syscall.
-//
-//go:uintptrescapes
 func comCall(iface uintptr, method int, args ...uintptr) uintptr {
 	vtbl := comVTable(iface)
 	fn := *(*uintptr)(ptrFromUintptr(vtbl + uintptr(method)*unsafe.Sizeof(uintptr(0))))
-	r1, _, _ := syscall.SyscallN(fn, append([]uintptr{iface}, args...)...)
+	// Assemble the native call in a stack array and hand it to the leaf
+	// below: with the uintptrescapes directive on comCall itself, every
+	// caller's variadic slice heap-allocated (~38 allocs per GPU frame).
+	// Copying into a local array keeps caller slices stack-allocated.
+	var call [10]uintptr
+	call[0] = iface
+	n := 1 + copy(call[1:], args)
+	return comInvoke(fn, call[:n])
+}
+
+// comInvoke is the SyscallN leaf. The uintptrescapes directive belongs here
+// (and only here) so the argument packs built by comCall stay on the stack.
+//
+//go:uintptrescapes
+func comInvoke(fn uintptr, args []uintptr) uintptr {
+	r1, _, _ := syscall.SyscallN(fn, args...)
 	return r1
 }
 
 // comCallHRESULT is comCall for methods returning HRESULT (negative = error).
-//
-//go:uintptrescapes
 func comCallHRESULT(iface uintptr, method int, args ...uintptr) error {
 	if hr := int32(comCall(iface, method, args...)); hr < 0 {
 		return fmt.Errorf("d3d11: method %d failed with 0x%08x", method, uint32(hr))
@@ -120,6 +131,11 @@ func ctxMap(ctx uintptr, resource uintptr, subresource uint32, mapType uint32,
 // ctxUnmap: Unmap(pResource, Subresource).
 func ctxUnmap(ctx uintptr, resource uintptr, subresource uint32) {
 	comCall(ctx, slotCtxUnmap, resource, uintptr(subresource))
+}
+
+// ctxCopyResource: CopyResource(pDstResource, pSrcResource).
+func ctxCopyResource(ctx uintptr, dst, src uintptr) {
+	comCall(ctx, slotCtxCopyResource, dst, src)
 }
 
 // ctxOMSetRenderTargets: OMSetRenderTargets(NumViews, ppRenderTargetViews, nil).

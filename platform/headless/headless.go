@@ -154,6 +154,7 @@ type Window struct {
 	active       bool
 	closed       bool
 	lastImage    *render.RenderImage
+	frameDrawn   bool
 	framebuffer  software.Framebuffer
 	inputHandler platform.InputHandler
 	maximized    bool
@@ -253,25 +254,35 @@ func (w *Window) Hide() {
 // RendererInfo reports the active presentation path for the debug overlay.
 func (w *Window) RendererInfo() string { return "software (headless)" }
 
-// Draw rasterizes the scene.
+// Draw rasterizes the scene. The image is materialized lazily by Image/PNG,
+// so a draw that is not read back (benchmarks, frame pacing) does not pay the
+// full-buffer float->RGBA conversion and allocation.
 func (w *Window) Draw(scene *render.Scene) {
 	w.parent.mu.Lock()
 	w.parent.lastScene = scene
 	w.parent.mu.Unlock()
 	dev := geometry.SizeToDevicePixels(w.size, w.scale)
-	w.lastImage = w.framebuffer.Snapshot(scene, w.atlas, int(dev.Width.AsI32()), int(dev.Height.AsI32()))
+	w.framebuffer.Paint(scene, w.atlas, int(dev.Width.AsI32()), int(dev.Height.AsI32()))
+	w.lastImage = nil
+	w.frameDrawn = true
 }
 
 // Image returns the last rendered frame. Later draws don't overwrite it.
-func (w *Window) Image() *render.RenderImage { return w.lastImage }
+func (w *Window) Image() *render.RenderImage {
+	if w.lastImage == nil && w.frameDrawn {
+		w.lastImage = w.framebuffer.Image()
+	}
+	return w.lastImage
+}
 
 // PNG encodes the last frame.
 func (w *Window) PNG() ([]byte, error) {
-	if w.lastImage == nil {
+	img := w.Image()
+	if img == nil {
 		return nil, nil
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, ImageToRGBA(w.lastImage)); err != nil {
+	if err := png.Encode(&buf, ImageToRGBA(img)); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

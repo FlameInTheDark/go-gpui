@@ -632,6 +632,37 @@ func (t *Tree) automaticMinMainSize(node Node, cs *Style, a axis, mainParent, cr
 	if len(t.children[node]) == 0 {
 		return 0
 	}
+	// Memo per (node, main axis, content-box inputs, available space). The
+	// recursive min-content walk asks for the same descendants once per
+	// ancestor; the cache turns that into one walk per node per pass.
+	for len(t.minContentCache) <= int(node) {
+		t.minContentCache = append(t.minContentCache, nil)
+	}
+	entries := t.minContentCache[node]
+	key := minContentEntry{
+		pass:       t.pass,
+		mainIsWide: a.mainIsWidth,
+		mainParent: mainParent,
+	}
+	for i := range entries {
+		e := &entries[i]
+		if e.pass == key.pass && e.mainIsWide == key.mainIsWide && e.mainParent == key.mainParent {
+			return e.result
+		}
+		if e.pass != key.pass {
+			// Reuse the slot for this pass.
+			*e = key
+			e.result = t.automaticMinMainSizeUncached(node, cs, a, mainParent, crossInner, crossDef, input)
+			return e.result
+		}
+	}
+	res := t.automaticMinMainSizeUncached(node, cs, a, mainParent, crossInner, crossDef, input)
+	key.result = res
+	t.minContentCache[node] = append(entries, key)
+	return res
+}
+
+func (t *Tree) automaticMinMainSizeUncached(node Node, cs *Style, a axis, mainParent, crossInner float32, crossDef bool, input layoutInput) float32 {
 	minContent := t.minContentMainSize(node, cs, a, mainParent, crossInner, crossDef, input)
 	if d, ok := a.mainDim(cs.Size).Resolve(mainParent); ok && d < minContent {
 		// The specified-size suggestion caps the content suggestion, so a
@@ -719,9 +750,18 @@ func (t *Tree) runMeasure(node Node, known SizeDimension, available AvailableSpa
 	if measure == nil && m == nil {
 		return SizeResult{}
 	}
-	key := measureKey{node: node, known: known, avail: available}
-	if r, ok := t.measureCache[key]; ok {
-		return r
+	key := measureKey{known: known, avail: available}
+	idx := int(node)
+	if idx < len(t.measureCache) {
+		for i := range t.measureCache[idx] {
+			e := &t.measureCache[idx][i]
+			if e.pass != t.pass {
+				break
+			}
+			if e.key == key {
+				return e.result
+			}
+		}
 	}
 	var r SizeResult
 	if m != nil {
@@ -730,7 +770,17 @@ func (t *Tree) runMeasure(node Node, known SizeDimension, available AvailableSpa
 		r = measure(known, available)
 	}
 	res := SizeResult{Width: r.Width, Height: r.Height}
-	t.measureCache[key] = res
+	for len(t.measureCache) <= idx {
+		t.measureCache = append(t.measureCache, nil)
+	}
+	entries := t.measureCache[idx]
+	for i := range entries {
+		if entries[i].pass != t.pass {
+			entries[i] = measureEntry{pass: t.pass, key: key, result: res}
+			return res
+		}
+	}
+	t.measureCache[idx] = append(entries, measureEntry{pass: t.pass, key: key, result: res})
 	return res
 }
 

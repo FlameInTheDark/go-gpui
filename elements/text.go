@@ -21,9 +21,12 @@ type (
 
 // Text renders a styled string (, condensed).
 type Text struct {
-	value         string
-	id            gpui.ElementId
-	colorOverride *gc.Hsla
+	value string
+	id    gpui.ElementId
+	// colorOverrideVal/hasColorOverride hold the WithTextColor override
+	// inline (a *Hsla field allocated one box per colored text).
+	colorOverrideVal gc.Hsla
+	hasColorOverride bool
 	// width, when set, gives a text block a definite layout width so its
 	// wrapped paint bounds match the width used during measurement.
 	width *geometry.Pixels
@@ -46,13 +49,22 @@ type Text struct {
 	hasMarked     bool
 	hasSelected   bool
 	caretIndex    int
-	caretColor    *gc.Hsla
+	caretColorVal gc.Hsla
+	hasCaretColor bool
 	// layoutValue is the string used for layout/painting after applying the
 	// text transform. It has the same UTF-8 byte length as value, so run
 	// ranges and caret indices still address the same source positions.
 	layoutValue string
 	// layout cache per frame
 	layout *text.LineLayout
+	// wrapW is this element's scratch for the wrap-width pointer the text
+	// system stores on the shaped line (WrappedLineLayout.WrapWidth). Keeping
+	// the value in the element instead of a local makes repeated shape calls
+	// allocate nothing; the pointer stays valid for the element's lifetime.
+	wrapW geometry.Pixels
+	// rowRangesBuf is reused when painting wrapped rows, so a text paint does
+	// not allocate a range slice per frame.
+	rowRangesBuf [][2]int
 	// layoutBounds/layoutLineHeight are captured at prepaint for the public
 	// TextLayout query API.
 	layoutBounds     geometry.Bounds[geometry.Pixels]
@@ -127,7 +139,7 @@ func (t *Text) WithRuns(runs []text.TextRun) *Text {
 // caret and glyphs share the same shaping and origin. A narrow, clipped
 // field pans the line as needed to keep the caret visible.
 func (t *Text) WithCaret(byteIndex int, color gc.Hsla) *Text {
-	t.caretIndex, t.caretColor = byteIndex, &color
+	t.caretIndex, t.caretColorVal, t.hasCaretColor = byteIndex, color, true
 	return t
 }
 
@@ -167,8 +179,8 @@ func (t *Text) styleRuns(ts style.TextStyle, value string) []text.TextRun {
 		runs = t.runs
 	} else {
 		r := runOf(ts, value)
-		if t.colorOverride != nil {
-			r.Color = *t.colorOverride
+		if t.hasColorOverride {
+			r.Color = t.colorOverrideVal
 		}
 		t.runsBuf[0] = r
 		runs = t.runsBuf[:1]
@@ -276,7 +288,7 @@ func (t *Text) RequestLayout(w *gpui.Window) {
 	if ts.WhiteSpace != style.WhiteSpaceNormal {
 		st.Overflow[0] = style.OverflowHidden
 	}
-	if t.caretColor != nil {
+	if t.hasCaretColor {
 		st.MinSize.Width = geometry.LengthFromPixels(0)
 		st.FlexGrow = 1 // the caret can use the field's spare space after the last glyph
 	}
@@ -326,15 +338,16 @@ func (t *Text) shape(w *gpui.Window, ts style.TextStyle, known layout.SizeDimens
 		value = style.ApplyTextTransform(value, *ts.TextTransform)
 	}
 
-	// Wrapping width (None = unwrapped).
+	// Wrapping width (None = unwrapped). The value lives on the element so the
+	// pointer stored on the shaped line does not escape per call.
 	var wrapWidth *geometry.Pixels
 	if ts.WhiteSpace == style.WhiteSpaceNormal {
 		if wd, ok := known.Width.Resolve(available.Width); ok {
-			wp := geometry.Px(wd)
-			wrapWidth = &wp
+			t.wrapW = geometry.Px(wd)
+			wrapWidth = &t.wrapW
 		} else if w, definite := available.IsDefiniteAxis(true); definite {
-			wp := geometry.Px(w)
-			wrapWidth = &wp
+			t.wrapW = geometry.Px(w)
+			wrapWidth = &t.wrapW
 		}
 	}
 	maxLines := 0
@@ -525,10 +538,12 @@ func (t *Text) Prepaint(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels])
 // public TextLayout API. Wrappers (StyledText/InteractiveText) call it with
 // their own element bounds so the layout reports window-space positions.
 func (t *Text) prepaintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels]) {
-	gpui.UseElementState(w, func() *text.LineLayout { return nil }, func(s **text.LineLayout) {
-		*s = t.shape(w, w.TextStyle(), layout.SizeDimension{Width: layout.LengthDimension(bounds.Size.Width.AsF32())}, layout.DefiniteAvailable(bounds.Size.Width.AsF32(), bounds.Size.Height.AsF32()))
-		t.layout = *s
-	})
+	// The shaped line lives inline on the element (shapeObj) and is cached by
+	// the text system, so it needs no element-state slot: the state lookup
+	// here cost a path hash + map probe for every visible text label.
+	t.layout = t.shape(w, w.TextStyle(),
+		layout.SizeDimension{Width: layout.LengthDimension(bounds.Size.Width.AsF32())},
+		layout.DefiniteAvailable(bounds.Size.Width.AsF32(), bounds.Size.Height.AsF32()))
 	t.layoutBounds = bounds
 	t.layoutLineHeight = geometry.Px(w.TextStyle().LineHeightInPixels(w.RemSize()))
 	t.hasLayoutBounds = true
@@ -590,7 +605,7 @@ func (t *Text) paintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels], 
 		origin.X += geometry.Px(bounds.Size.Width.AsF32() - t.layout.Width.AsF32())
 	}
 	const caretWidth = geometry.Pixels(1.5)
-	showCaret := t.caretColor != nil && !truncated && t.layout.WrapLines <= 1
+	showCaret := t.hasCaretColor && !truncated && t.layout.WrapLines <= 1
 	var caretX geometry.Pixels
 	if showCaret {
 		idx := clampInt(t.caretIndex, 0, len(value))
@@ -633,11 +648,13 @@ func (t *Text) paintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels], 
 	}
 
 	lineOrigin := origin
-	var rowRanges [][2]int
-	if t.layout.Wrapped != nil {
-		rowRanges = t.layout.Wrapped.RowRanges(value)
-	} else {
-		rowRanges = [][2]int{{0, len(value)}}
+	// The common unwrapped case uses a stack range; wrapped rows are built
+	// into the element's reusable buffer (RowRanges allocates per call).
+	var singleRow [1][2]int
+	singleRow[0] = [2]int{0, len(value)}
+	rowRanges := singleRow[:]
+	if wl := t.layout.Wrapped; wl != nil && len(wl.WrapBoundaries) > 0 {
+		rowRanges = t.rowRangesInto(wl, value)
 	}
 	for row := 0; row < t.layout.WrapLines && row < len(rowRanges); row++ {
 		rr := rowRanges[row]
@@ -683,7 +700,7 @@ func (t *Text) paintAt(w *gpui.Window, bounds geometry.Bounds[geometry.Pixels], 
 	if showCaret {
 		height := min(lineHeight, t.layout.FontSize)
 		st := style.DefaultStyle()
-		bg := gc.SolidBackground(*t.caretColor)
+		bg := gc.SolidBackground(t.caretColorVal)
 		st.Background = &bg
 		w.PaintQuad(st, geometry.Bounds[geometry.Pixels]{
 			Origin: geometry.Point[geometry.Pixels]{X: caretX, Y: origin.Y + (lineHeight-height)/2},
@@ -822,6 +839,34 @@ func maxIntLocal(a, b int) int {
 	return b
 }
 
+// rowRangesInto builds the [start, end) byte range of each wrapped row into
+// the element's reusable buffer. It mirrors
+// WrappedLineLayout.RowRanges but allocates nothing after the first paint;
+// the paint path calls it for every wrapped text run on every uncovered frame.
+func (t *Text) rowRangesInto(w *text.WrappedLineLayout, value string) [][2]int {
+	if w == nil || w.Unwrapped == nil {
+		t.rowRangesBuf = append(t.rowRangesBuf[:0], [2]int{0, len(value)})
+		return t.rowRangesBuf
+	}
+	ranges := t.rowRangesBuf[:0]
+	start := 0
+	for _, b := range w.WrapBoundaries {
+		if b.RunIx < len(w.Unwrapped.Runs) {
+			run := w.Unwrapped.Runs[b.RunIx]
+			if b.GlyphIx < len(run.Glyphs) {
+				ix := run.Glyphs[b.GlyphIx].Index
+				if ix > start {
+					ranges = append(ranges, [2]int{start, ix})
+					start = ix
+				}
+			}
+		}
+	}
+	ranges = append(ranges, [2]int{start, len(value)})
+	t.rowRangesBuf = ranges
+	return ranges
+}
+
 // truncateString cuts text to fit width and inserts overflow.Affix at the
 // cut. affixWidth is the shaped width of the affix; the retained part is
 // measured against width-affixWidth. The cut always lands on a UTF-8 rune
@@ -918,7 +963,7 @@ var _ = geometry.Px(0)
 
 // WithTextColor sets the text color.
 func (t *Text) WithTextColor(c gc.Hsla) *Text {
-	t.colorOverride = &c
+	t.colorOverrideVal, t.hasColorOverride = c, true
 	return t
 }
 

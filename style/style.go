@@ -564,6 +564,79 @@ type StyleRefinement struct {
 	GridCols     *GridTemplate
 	GridRows     *GridTemplate
 	GridLocation *geometry.GridLocation
+
+	// Inline backing storage for the pointer fields above. The builder
+	// setters point the exported fields at these slots instead of allocating
+	// one heap value per setter call (a styled element chain went through
+	// ~10 allocations, once per element per frame). Readers only dereference
+	// the pointers; a copied refinement carries copies of the slot values, and
+	// its setters re-point at its own slots. Clone remaps the pointers into
+	// the clone's slots so the clone is independent.
+	sizeVal        SizeLengthRefinement
+	sizeWVal       geometry.Length
+	sizeHVal       geometry.Length
+	aspectRatioVal float32
+
+	overflowVal              PointOverflowRefinement
+	overflowXVal             Overflow
+	overflowYVal             Overflow
+	scrollbarWidthVal        geometry.AbsoluteLength
+	allowConcurrentScrollVal bool
+	restrictScrollToAxisVal  bool
+
+	positionVal      Position
+	paddingVal       EdgesDefiniteRefinement
+	paddingTopVal    geometry.DefiniteLength
+	paddingRightVal  geometry.DefiniteLength
+	paddingBottomVal geometry.DefiniteLength
+	paddingLeftVal   geometry.DefiniteLength
+
+	alignItemsVal     AlignItems
+	alignSelfVal      AlignItems
+	verticalAlignVal  VerticalAlign
+	alignContentVal   AlignContent
+	justifyContentVal AlignContent
+	gapVal            SizeDefiniteRefinement
+	gapWVal           geometry.DefiniteLength
+	gapHVal           geometry.DefiniteLength
+
+	flexDirectionVal FlexDirection
+	flexWrapVal      FlexWrap
+	flexBasisVal     geometry.Length
+	flexGrowVal      float32
+	flexShrinkVal    float32
+
+	backgroundVal         gc.Background
+	borderColorVal        gc.Hsla
+	borderStyleVal        BorderStyle
+	borderDashedLengthVal float32
+	borderDashedGapVal    float32
+	cornerRadiiVal        CornersAbsoluteRefinement
+	cornerTLVal           geometry.AbsoluteLength
+	cornerTRVal           geometry.AbsoluteLength
+	cornerBRVal           geometry.AbsoluteLength
+	cornerBLVal           geometry.AbsoluteLength
+	cornerSmoothingVal    float32
+	ringVal               RingStyle
+	ringColorVal          gc.Hsla
+	insetRingVal          RingStyle
+	insetRingColorVal     gc.Hsla
+
+	// textSlot backs Text when text setters are used (see text()). It is a
+	// pointer because most refinements never set text properties, and the
+	// inline struct is ~0.5KB of zeroing on every element.
+	textSlot       *TextStyleRefinement
+	mouseCursorVal CursorStyle
+	opacityVal     float32
+	transitionVal  Transition
+
+	displayVal      Display
+	visibilityVal   Visibility
+	directionVal    LayoutDirection
+	unicodeBidiVal  UnicodeBidi
+	gridColsVal     GridTemplate
+	gridRowsVal     GridTemplate
+	gridLocationVal geometry.GridLocation
 }
 
 // NewStyleRefinement returns a pointer to an empty refinement, the usual
@@ -918,10 +991,20 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 	}
 	out := *r
 	// Pointers are immutable once set (callers replace whole values), so a
-	// shallow copy is safe except for nested refinement structs we own.
+	// shallow copy is mostly safe, but the inline backing slots are remapped
+	// into the clone: a pointer into r's slots would otherwise observe (and
+	// be overwritten by) later setter calls on r.
 	if r.Overflow != nil {
-		m := *r.Overflow
-		out.Overflow = &m
+		out.overflowVal = *r.Overflow
+		out.Overflow = &out.overflowVal
+		if r.Overflow.X != nil {
+			out.overflowXVal = *r.Overflow.X
+			out.overflowVal.X = &out.overflowXVal
+		}
+		if r.Overflow.Y != nil {
+			out.overflowYVal = *r.Overflow.Y
+			out.overflowVal.Y = &out.overflowYVal
+		}
 	}
 	if r.OverflowFade != nil {
 		m := *r.OverflowFade
@@ -932,8 +1015,16 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 		out.Inset = &m
 	}
 	if r.Size != nil {
-		m := *r.Size
-		out.Size = &m
+		out.sizeVal = *r.Size
+		out.Size = &out.sizeVal
+		if r.Size.Width != nil {
+			out.sizeWVal = *r.Size.Width
+			out.sizeVal.Width = &out.sizeWVal
+		}
+		if r.Size.Height != nil {
+			out.sizeHVal = *r.Size.Height
+			out.sizeVal.Height = &out.sizeHVal
+		}
 	}
 	if r.MinSize != nil {
 		m := *r.MinSize
@@ -948,24 +1039,64 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 		out.Margin = &m
 	}
 	if r.Padding != nil {
-		m := *r.Padding
-		out.Padding = &m
+		out.paddingVal = *r.Padding
+		out.Padding = &out.paddingVal
+		if r.Padding.Top != nil {
+			out.paddingTopVal = *r.Padding.Top
+			out.paddingVal.Top = &out.paddingTopVal
+		}
+		if r.Padding.Right != nil {
+			out.paddingRightVal = *r.Padding.Right
+			out.paddingVal.Right = &out.paddingRightVal
+		}
+		if r.Padding.Bottom != nil {
+			out.paddingBottomVal = *r.Padding.Bottom
+			out.paddingVal.Bottom = &out.paddingBottomVal
+		}
+		if r.Padding.Left != nil {
+			out.paddingLeftVal = *r.Padding.Left
+			out.paddingVal.Left = &out.paddingLeftVal
+		}
 	}
 	if r.BorderWidths != nil {
 		m := *r.BorderWidths
 		out.BorderWidths = &m
 	}
 	if r.CornerRadii != nil {
-		m := *r.CornerRadii
-		out.CornerRadii = &m
+		out.cornerRadiiVal = *r.CornerRadii
+		out.CornerRadii = &out.cornerRadiiVal
+		if r.CornerRadii.TopLeft != nil {
+			out.cornerTLVal = *r.CornerRadii.TopLeft
+			out.cornerRadiiVal.TopLeft = &out.cornerTLVal
+		}
+		if r.CornerRadii.TopRight != nil {
+			out.cornerTRVal = *r.CornerRadii.TopRight
+			out.cornerRadiiVal.TopRight = &out.cornerTRVal
+		}
+		if r.CornerRadii.BottomRight != nil {
+			out.cornerBRVal = *r.CornerRadii.BottomRight
+			out.cornerRadiiVal.BottomRight = &out.cornerBRVal
+		}
+		if r.CornerRadii.BottomLeft != nil {
+			out.cornerBLVal = *r.CornerRadii.BottomLeft
+			out.cornerRadiiVal.BottomLeft = &out.cornerBLVal
+		}
 	}
 	if r.Ring != nil {
-		m := *r.Ring
-		out.Ring = &m
+		out.ringVal = *r.Ring
+		out.Ring = &out.ringVal
+		if r.Ring.Color != nil {
+			out.ringColorVal = *r.Ring.Color
+			out.ringVal.Color = &out.ringColorVal
+		}
 	}
 	if r.InsetRing != nil {
-		m := *r.InsetRing
-		out.InsetRing = &m
+		out.insetRingVal = *r.InsetRing
+		out.InsetRing = &out.insetRingVal
+		if r.InsetRing.Color != nil {
+			out.insetRingColorVal = *r.InsetRing.Color
+			out.insetRingVal.Color = &out.insetRingColorVal
+		}
 	}
 	if r.Filter != nil {
 		out.Filter = append([]Filter(nil), r.Filter...)
@@ -974,15 +1105,151 @@ func (r *StyleRefinement) Clone() *StyleRefinement {
 		out.BackdropFilter = append([]Filter(nil), r.BackdropFilter...)
 	}
 	if r.Gap != nil {
-		m := *r.Gap
-		out.Gap = &m
+		out.gapVal = *r.Gap
+		out.Gap = &out.gapVal
+		if r.Gap.Width != nil {
+			out.gapWVal = *r.Gap.Width
+			out.gapVal.Width = &out.gapWVal
+		}
+		if r.Gap.Height != nil {
+			out.gapHVal = *r.Gap.Height
+			out.gapVal.Height = &out.gapHVal
+		}
 	}
 	if r.Text != nil {
-		m := *r.Text
-		out.Text = &m
+		out.textSlot = &TextStyleRefinement{}
+		out.Text = out.textSlot
+		r.Text.cloneInto(out.textSlot)
+	} else if out.textSlot != nil {
+		// Stale slot from a manually unset Text: do not share it with r.
+		out.textSlot = nil
 	}
 	if r.BoxShadow != nil {
 		out.BoxShadow = append([]BoxShadow(nil), r.BoxShadow...)
+	}
+	if r.Display != nil {
+		out.displayVal = *r.Display
+		out.Display = &out.displayVal
+	}
+	if r.Visibility != nil {
+		out.visibilityVal = *r.Visibility
+		out.Visibility = &out.visibilityVal
+	}
+	if r.Direction != nil {
+		out.directionVal = *r.Direction
+		out.Direction = &out.directionVal
+	}
+	if r.UnicodeBidi != nil {
+		out.unicodeBidiVal = *r.UnicodeBidi
+		out.UnicodeBidi = &out.unicodeBidiVal
+	}
+	if r.ScrollbarWidth != nil {
+		out.scrollbarWidthVal = *r.ScrollbarWidth
+		out.ScrollbarWidth = &out.scrollbarWidthVal
+	}
+	if r.AllowConcurrentScroll != nil {
+		out.allowConcurrentScrollVal = *r.AllowConcurrentScroll
+		out.AllowConcurrentScroll = &out.allowConcurrentScrollVal
+	}
+	if r.RestrictScrollToAxis != nil {
+		out.restrictScrollToAxisVal = *r.RestrictScrollToAxis
+		out.RestrictScrollToAxis = &out.restrictScrollToAxisVal
+	}
+	if r.Position != nil {
+		out.positionVal = *r.Position
+		out.Position = &out.positionVal
+	}
+	if r.AspectRatio != nil {
+		out.aspectRatioVal = *r.AspectRatio
+		out.AspectRatio = &out.aspectRatioVal
+	}
+	if r.AlignItems != nil {
+		out.alignItemsVal = *r.AlignItems
+		out.AlignItems = &out.alignItemsVal
+	}
+	if r.AlignSelf != nil {
+		out.alignSelfVal = *r.AlignSelf
+		out.AlignSelf = &out.alignSelfVal
+	}
+	if r.VerticalAlign != nil {
+		out.verticalAlignVal = *r.VerticalAlign
+		out.VerticalAlign = &out.verticalAlignVal
+	}
+	if r.AlignContent != nil {
+		out.alignContentVal = *r.AlignContent
+		out.AlignContent = &out.alignContentVal
+	}
+	if r.JustifyContent != nil {
+		out.justifyContentVal = *r.JustifyContent
+		out.JustifyContent = &out.justifyContentVal
+	}
+	if r.FlexDirection != nil {
+		out.flexDirectionVal = *r.FlexDirection
+		out.FlexDirection = &out.flexDirectionVal
+	}
+	if r.FlexWrap != nil {
+		out.flexWrapVal = *r.FlexWrap
+		out.FlexWrap = &out.flexWrapVal
+	}
+	if r.FlexBasis != nil {
+		out.flexBasisVal = *r.FlexBasis
+		out.FlexBasis = &out.flexBasisVal
+	}
+	if r.FlexGrow != nil {
+		out.flexGrowVal = *r.FlexGrow
+		out.FlexGrow = &out.flexGrowVal
+	}
+	if r.FlexShrink != nil {
+		out.flexShrinkVal = *r.FlexShrink
+		out.FlexShrink = &out.flexShrinkVal
+	}
+	if r.Background != nil {
+		out.backgroundVal = *r.Background
+		out.Background = &out.backgroundVal
+	}
+	if r.BorderColor != nil {
+		out.borderColorVal = *r.BorderColor
+		out.BorderColor = &out.borderColorVal
+	}
+	if r.BorderStyle != nil {
+		out.borderStyleVal = *r.BorderStyle
+		out.BorderStyle = &out.borderStyleVal
+	}
+	if r.BorderDashedLength != nil {
+		out.borderDashedLengthVal = *r.BorderDashedLength
+		out.BorderDashedLength = &out.borderDashedLengthVal
+	}
+	if r.BorderDashedGap != nil {
+		out.borderDashedGapVal = *r.BorderDashedGap
+		out.BorderDashedGap = &out.borderDashedGapVal
+	}
+	if r.CornerSmoothing != nil {
+		out.cornerSmoothingVal = *r.CornerSmoothing
+		out.CornerSmoothing = &out.cornerSmoothingVal
+	}
+	if r.MouseCursor != nil {
+		out.mouseCursorVal = *r.MouseCursor
+		out.MouseCursor = &out.mouseCursorVal
+	}
+	if r.Opacity != nil {
+		out.opacityVal = *r.Opacity
+		out.Opacity = &out.opacityVal
+	}
+	if r.Transition != nil {
+		out.transitionVal = *r.Transition
+		out.Transition = &out.transitionVal
+	}
+	if r.GridCols != nil {
+		out.gridColsVal = *r.GridCols
+		out.GridCols = &out.gridColsVal
+	}
+	if r.GridRows != nil {
+		out.gridRowsVal = *r.GridRows
+		out.GridRows = &out.gridRowsVal
+	}
+	if r.GridLocation != nil {
+		out.gridLocationVal = *r.GridLocation
+		out.GridLocation = &out.gridLocationVal
 	}
 	return &out
 }

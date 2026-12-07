@@ -42,6 +42,7 @@ func (t Transition) Enabled() bool {
 
 // SetTransition attaches a transition to the refinement.
 func (r *StyleRefinement) SetTransition(t Transition) *StyleRefinement {
-	r.Transition = &t
+	r.transitionVal = t
+	r.Transition = &r.transitionVal
 	return r
 }

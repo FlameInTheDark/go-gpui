@@ -1,6 +1,8 @@
 package gpui
 
 import (
+	"sort"
+
 	"github.com/FlameInTheDark/go-gpui/geometry"
 	"github.com/FlameInTheDark/go-gpui/platform"
 	"github.com/FlameInTheDark/go-gpui/render"
@@ -108,14 +110,8 @@ func (w *Window) GroupHovered(name string) bool {
 		return false
 	}
 	for i := range hovered {
-		for j := len(w.nextFrame.hitboxes) - 1; j >= 0; j-- {
-			hb := w.nextFrame.hitboxes[j]
-			if hb.ID == hovered[i] {
-				if hitboxInGroup(hb, name) {
-					return true
-				}
-				break
-			}
+		if hb, ok := w.hitboxByID(hovered[i]); ok && hitboxInGroup(hb, name) {
+			return true
 		}
 	}
 	return false
@@ -148,12 +144,8 @@ func (w *Window) recordPressedGroups() {
 	if len(hovered) == 0 {
 		return
 	}
-	for j := len(w.nextFrame.hitboxes) - 1; j >= 0; j-- {
-		hb := w.nextFrame.hitboxes[j]
-		if hb.ID == hovered[0] {
-			w.pressedGroups = hb.groups
-			return
-		}
+	if hb, ok := w.hitboxByID(hovered[0]); ok {
+		w.pressedGroups = hb.groups
 	}
 }
 
@@ -190,17 +182,21 @@ func (w *Window) HitTest(position geometry.Point[geometry.Pixels]) hitTest {
 	return w.hitTestOf(w.renderedFrame.hitboxes, position)
 }
 
-// hitboxByID finds a hitbox of the current frame.
+// hitboxByID finds a hitbox of the current or last frame. Hitboxes are
+// appended in mint order and nextHitboxID increments once per insertion, so
+// each frame's slice is sorted by ID: binary search instead of a scan for
+// every hovered id (GroupHovered runs per group-styled element per frame).
 func (w *Window) hitboxByID(id HitboxID) (Hitbox, bool) {
-	for _, hb := range w.nextFrame.hitboxes {
-		if hb.ID == id {
-			return hb, true
-		}
+	if hb, ok := findHitboxByID(w.nextFrame.hitboxes, id); ok {
+		return hb, true
 	}
-	for _, hb := range w.renderedFrame.hitboxes {
-		if hb.ID == id {
-			return hb, true
-		}
+	return findHitboxByID(w.renderedFrame.hitboxes, id)
+}
+
+func findHitboxByID(hitboxes []Hitbox, id HitboxID) (Hitbox, bool) {
+	i := sort.Search(len(hitboxes), func(i int) bool { return hitboxes[i].ID >= id })
+	if i < len(hitboxes) && hitboxes[i].ID == id {
+		return hitboxes[i], true
 	}
 	return Hitbox{}, false
 }

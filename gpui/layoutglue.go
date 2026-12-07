@@ -151,12 +151,33 @@ func snapDim(px geometry.Pixels, scale float32) float32 {
 	return geometry.RoundToDevicePixel(px.AsF32(), scale)
 }
 
+// The layout engine only reads these pointers (it copies the value during
+// compute), so the small enum values are interned: a fresh pointer per node
+// per frame was a steady allocator in deep trees.
+var (
+	alignItemsTable = [7]layout.AlignItems{
+		layout.AlignStart, layout.AlignEnd, layout.AlignFlexStart, layout.AlignFlexEnd,
+		layout.AlignCenter, layout.AlignBaseline, layout.AlignStretch,
+	}
+	alignContentTable = [9]layout.AlignContent{
+		layout.AlignContentStart, layout.AlignContentEnd, layout.AlignContentFlexStart,
+		layout.AlignContentFlexEnd, layout.AlignContentCenter, layout.AlignContentStretch,
+		layout.AlignContentSpaceBetween, layout.AlignContentSpaceEvenly, layout.AlignContentSpaceAround,
+	}
+)
+
 func alignItemsPtr(a style.AlignItems) *layout.AlignItems {
+	if int(a) < len(alignItemsTable) {
+		return &alignItemsTable[a]
+	}
 	v := layout.AlignItems(a)
 	return &v
 }
 
 func alignContentPtr(a style.AlignContent) *layout.AlignContent {
+	if int(a) < len(alignContentTable) {
+		return &alignContentTable[a]
+	}
 	v := layout.AlignContent(a)
 	return &v
 }

@@ -12,8 +12,13 @@ import (
 
 type Rasterizer struct {
 	width, height int
-	pix           []float32 // linear RGBA, w*h*4
-	atlas         *Atlas
+	// pix is the straight-alpha RGBA8 framebuffer (w*h*4), in the same byte
+	// order Image produces. Blending loads/stores through float math (see
+	// blendPixel), so multi-layer translucency quantizes to 8 bits per layer
+	// (<=1 LSB) in exchange for a quarter of the memory traffic of the old
+	// float framebuffer: Clear and ImageInto become memsets/copies.
+	pix   []uint8
+	atlas *Atlas
 }
 
 // NewRasterizer creates a framebuffer rasterizer.
@@ -21,7 +26,7 @@ func NewRasterizer(width, height int, atlas *Atlas) *Rasterizer {
 	return &Rasterizer{
 		width:  width,
 		height: height,
-		pix:    make([]float32, width*height*4),
+		pix:    make([]uint8, width*height*4),
 		atlas:  atlas,
 	}
 }
@@ -31,9 +36,7 @@ func (r *Rasterizer) Size() (int, int) { return r.width, r.height }
 
 // Clear resets the framebuffer to transparent black.
 func (r *Rasterizer) Clear() {
-	for i := range r.pix {
-		r.pix[i] = 0
-	}
+	clear(r.pix)
 }
 
 // Image converts the framebuffer to an 8-bit RGBA image (straight alpha).
@@ -46,7 +49,8 @@ func (r *Rasterizer) Image() *RenderImage {
 
 // ImageInto converts the framebuffer into an existing image (the GDI
 // present path reuses one buffer per window instead of allocating a
-// fresh frame-sized image every frame).
+// fresh frame-sized image every frame). The framebuffer already stores
+// straight-alpha RGBA8 in the image's byte order, so this is a copy.
 func (r *Rasterizer) ImageInto(out *RenderImage) {
 	n := r.width * r.height * 4
 	if cap(out.Pixels) < n {
@@ -56,16 +60,7 @@ func (r *Rasterizer) ImageInto(out *RenderImage) {
 	}
 	out.Width = r.width
 	out.Height = r.height
-	src := r.pix[:n:n]
-	dst := out.Pixels[:n:n]
-	// Flat indexing over full-capacity slices (no per-pixel slice
-	// headers): this loop runs millions of times per software frame.
-	for i := 0; i < n; i += 4 {
-		dst[i] = toByte(src[i])
-		dst[i+1] = toByte(src[i+1])
-		dst[i+2] = toByte(src[i+2])
-		dst[i+3] = toByte(src[i+3])
-	}
+	copy(out.Pixels, r.pix[:n])
 }
 
 // toByteLUT maps [0, 1] quantized to 1/4096 steps onto 8-bit outputs
@@ -87,6 +82,11 @@ func toByte(v float32) uint8 {
 	}
 	return toByteLUT[int(v*4096)]
 }
+
+// inv255 converts a stored byte channel back to [0,1] in blendPixel and the
+// backdrop sampler. Multiplication by the reciprocal is measurably cheaper
+// than division on the per-pixel path.
+const inv255 = 1.0 / 255.0
 
 // PaintScene paints a whole scene back to front.
 func (r *Rasterizer) PaintScene(scene *Scene) {
@@ -120,9 +120,34 @@ func (r *Rasterizer) blendPixel(x, y int, above rgbaF) {
 		return
 	}
 	i := (y*r.width + x) * 4
-	dst := rgbaF{R: r.pix[i], G: r.pix[i+1], B: r.pix[i+2], A: r.pix[i+3]}
+	// Fast paths for the two shapes that cover nearly every blended pixel:
+	// over a transparent destination the result is the source itself, and
+	// over an opaque destination alpha stays 1 with no division. Both avoid
+	// loading the destination as float and dividing by the result alpha.
+	switch r.pix[i+3] {
+	case 0:
+		r.pix[i], r.pix[i+1], r.pix[i+2], r.pix[i+3] = toByte(above.R), toByte(above.G), toByte(above.B), toByte(above.A)
+		return
+	case 255:
+		ia := 1 - above.A
+		sa := above.A
+		r.pix[i] = toByte(above.R*sa + float32(r.pix[i])*inv255*ia)
+		r.pix[i+1] = toByte(above.G*sa + float32(r.pix[i+1])*inv255*ia)
+		r.pix[i+2] = toByte(above.B*sa + float32(r.pix[i+2])*inv255*ia)
+		return
+	}
+	// Reciprocal multiply, not division: blendPixel is the hottest software
+	// path (one call per covered pixel) and /255 cost more than the frame
+	// traffic the byte buffer saved. The 1-ulp difference never crosses a
+	// toByte boundary except on exact .5 ties, where either byte is valid.
+	dst := rgbaF{
+		R: float32(r.pix[i]) * inv255,
+		G: float32(r.pix[i+1]) * inv255,
+		B: float32(r.pix[i+2]) * inv255,
+		A: float32(r.pix[i+3]) * inv255,
+	}
 	out := over(dst, above)
-	r.pix[i], r.pix[i+1], r.pix[i+2], r.pix[i+3] = out.R, out.G, out.B, out.A
+	r.pix[i], r.pix[i+1], r.pix[i+2], r.pix[i+3] = toByte(out.R), toByte(out.G), toByte(out.B), toByte(out.A)
 }
 
 // pixelBounds intersects primitive bounds with the content mask and the
@@ -301,16 +326,17 @@ func (r *Rasterizer) paintQuad(q Quad) {
 			}
 			if solid {
 				// Interior of an opaque quad: over(dst, src)
-				// == src, a plain 4-float store (the editor
+				// == src, a plain 4-byte store (the editor
 				// paints several full-window background layers
 				// per frame, so this loop dominates the frame).
+				br, bgc, bb, ba := toByte(bg.R), toByte(bg.G), toByte(bg.B), toByte(bg.A)
 				i := row + xi0*4
 				end := row + (xi1+1)*4
 				for ; i < end; i += 4 {
-					pix[i] = bg.R
-					pix[i+1] = bg.G
-					pix[i+2] = bg.B
-					pix[i+3] = bg.A
+					pix[i] = br
+					pix[i+1] = bgc
+					pix[i+2] = bb
+					pix[i+3] = ba
 				}
 			} else {
 				for x := xi0; x <= xi1; x++ {
@@ -608,7 +634,12 @@ func (r *Rasterizer) paintBackdropFilter(f BackdropFilter) {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			i := ((sy0+y)*r.width + (sx0 + x)) * 4
-			src[y*w+x] = rgbaF{R: r.pix[i], G: r.pix[i+1], B: r.pix[i+2], A: r.pix[i+3]}
+			src[y*w+x] = rgbaF{
+				R: float32(r.pix[i]) * inv255,
+				G: float32(r.pix[i+1]) * inv255,
+				B: float32(r.pix[i+2]) * inv255,
+				A: float32(r.pix[i+3]) * inv255,
+			}
 		}
 	}
 

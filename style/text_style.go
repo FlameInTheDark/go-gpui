@@ -234,6 +234,31 @@ type TextStyleRefinement struct {
 	// ClearTextTransform removes an inherited text transform when
 	// TextTransform is nil.
 	ClearTextTransform bool
+
+	// Inline backing storage for the pointer fields above (see
+	// [StyleRefinement]): the Styled setters write through these slots
+	// instead of allocating one value per call. Clone remaps the pointers
+	// into the clone's slots.
+	colorVal           gc.Hsla
+	fontFamilyVal      string
+	fontFeaturesVal    font.FontFeatures
+	fontFallbacksVal   font.FontFallbacks
+	fontSizeVal        geometry.AbsoluteLength
+	lineHeightVal      geometry.DefiniteLength
+	fontWeightVal      font.FontWeight
+	fontWidthVal       font.FontWidth
+	fontStyleVal       font.FontStyle
+	backgroundColorVal gc.Hsla
+	underlineVal       UnderlineStyle
+	underlineColorVal  gc.Hsla
+	strikethroughVal   StrikethroughStyle
+	strikeColorVal     gc.Hsla
+	whiteSpaceVal      WhiteSpace
+	textOverflowVal    TextOverflow
+	textAlignVal       TextAlign
+	lineClampVal       int
+	letterSpacingVal   geometry.Pixels
+	textTransformVal   TextTransform
 }
 
 // IsEmpty reports whether nothing is set, including the Clear* flags. A nil
@@ -338,6 +363,93 @@ func (r *TextStyleRefinement) Merge(other *TextStyleRefinement) *TextStyleRefine
 		out.TextTransform = nil
 	}
 	return &out
+}
+
+// cloneInto copies r into out (which must not alias r) and remaps every
+// pointer field into out's inline slots, so the copy can be mutated through
+// the Styled setters without affecting r.
+func (r *TextStyleRefinement) cloneInto(out *TextStyleRefinement) {
+	*out = *r
+	if r.Color != nil {
+		out.colorVal = *r.Color
+		out.Color = &out.colorVal
+	}
+	if r.FontFamily != nil {
+		out.fontFamilyVal = *r.FontFamily
+		out.FontFamily = &out.fontFamilyVal
+	}
+	if r.FontFeatures != nil {
+		out.fontFeaturesVal = *r.FontFeatures
+		out.FontFeatures = &out.fontFeaturesVal
+	}
+	if r.FontFallbacks != nil {
+		out.fontFallbacksVal = *r.FontFallbacks
+		out.FontFallbacks = &out.fontFallbacksVal
+	}
+	if r.FontSize != nil {
+		out.fontSizeVal = *r.FontSize
+		out.FontSize = &out.fontSizeVal
+	}
+	if r.LineHeight != nil {
+		out.lineHeightVal = *r.LineHeight
+		out.LineHeight = &out.lineHeightVal
+	}
+	if r.FontWeight != nil {
+		out.fontWeightVal = *r.FontWeight
+		out.FontWeight = &out.fontWeightVal
+	}
+	if r.FontWidth != nil {
+		out.fontWidthVal = *r.FontWidth
+		out.FontWidth = &out.fontWidthVal
+	}
+	if r.FontStyle != nil {
+		out.fontStyleVal = *r.FontStyle
+		out.FontStyle = &out.fontStyleVal
+	}
+	if r.BackgroundColor != nil {
+		out.backgroundColorVal = *r.BackgroundColor
+		out.BackgroundColor = &out.backgroundColorVal
+	}
+	if r.Underline != nil {
+		out.underlineVal = *r.Underline
+		out.Underline = &out.underlineVal
+		if r.Underline.Color != nil {
+			out.underlineColorVal = *r.Underline.Color
+			out.underlineVal.Color = &out.underlineColorVal
+		}
+	}
+	if r.Strikethrough != nil {
+		out.strikethroughVal = *r.Strikethrough
+		out.Strikethrough = &out.strikethroughVal
+		if r.Strikethrough.Color != nil {
+			out.strikeColorVal = *r.Strikethrough.Color
+			out.strikethroughVal.Color = &out.strikeColorVal
+		}
+	}
+	if r.WhiteSpace != nil {
+		out.whiteSpaceVal = *r.WhiteSpace
+		out.WhiteSpace = &out.whiteSpaceVal
+	}
+	if r.TextOverflow != nil {
+		out.textOverflowVal = *r.TextOverflow
+		out.TextOverflow = &out.textOverflowVal
+	}
+	if r.TextAlign != nil {
+		out.textAlignVal = *r.TextAlign
+		out.TextAlign = &out.textAlignVal
+	}
+	if r.LineClamp != nil {
+		out.lineClampVal = *r.LineClamp
+		out.LineClamp = &out.lineClampVal
+	}
+	if r.LetterSpacing != nil {
+		out.letterSpacingVal = *r.LetterSpacing
+		out.LetterSpacing = &out.letterSpacingVal
+	}
+	if r.TextTransform != nil {
+		out.textTransformVal = *r.TextTransform
+		out.TextTransform = &out.textTransformVal
+	}
 }
 
 // HighlightStyle is a partial style overlay for text ranges (editor

@@ -521,10 +521,16 @@ func (a *App) Windows() []ManagedWindow {
 	return out
 }
 
+// sortedWindowIDs returns the window ids in ascending order. windowOrder is
+// built by appending monotonically increasing ids (and splicing on removal),
+// so it is always sorted and is returned directly: the previous copy+sort ran
+// on every effect flush. Callers iterate the result while running window
+// callbacks, so the slice must not be mutated; appends during iteration are
+// invisible to a range loop (it captured the old backing/length), and a
+// removal during iteration may skip one window for that flush (the next
+// effect flush re-checks every window).
 func (a *App) sortedWindowIDs() []WindowID {
-	ids := append([]WindowID(nil), a.windowOrder...)
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return a.windowOrder
 }
 
 // RecordEntitiesAccessed subscribes a window to future notifies of the

@@ -49,23 +49,24 @@ type Tree struct {
 	order    []int
 	hasOrder []bool
 	nextNode Node
-	// absCache memoizes absolute bounds per ComputeLayout pass.
-	absCache map[Node]Layout
-	// measureCache memoizes measure-closure results per ComputeLayout
-	// pass. The flexbox algorithm measures a leaf many times per pass
-	// (flex base size, cross size, per-line distribution), and container
-	// content-size probes re-walk subtrees; without the cache a frame
-	// re-ran the same text measures dozens of times. Cleared at the
-	// start of every ComputeLayout (results are pure functions of the
-	// inputs, and styles/children are stable within a pass).
-	measureCache map[measureKey]SizeResult
-	// probeCache memoizes container compute results per (node, input)
-	// within one ComputeLayout pass: the flexbox algorithm measures the
-	// same subtree several times (flex basis, hypothetical cross size,
-	// line distribution) and each probe is a full recursive layout.
-	// compute is a pure function of (node, input) inside a pass, so
-	// hits are exact; final passes with changed inputs re-run normally.
-	probeCache map[probeKey]layoutOutput
+	// absPass/absVals memoize absolute bounds per ComputeLayout pass. Node ids
+	// are dense, so a pass-stamped slice replaces the map[Node]Layout (the
+	// paint walk queries bounds for every element, and the map hash showed up
+	// as a top layout cost).
+	absPass []uint32
+	absVals []Layout
+	// measureCache memoizes measure-closure results per ComputeLayout pass.
+	// The flexbox algorithm measures a leaf many times per pass (flex base
+	// size, cross size, per-line distribution), and container content-size
+	// probes re-walk subtrees. Per-node entries are pass-stamped and reused, so
+	// the float-keyed map hashing is gone.
+	measureCache [][]measureEntry
+	// probeCache memoizes container compute results per (node, input) within
+	// one ComputeLayout pass: the flexbox algorithm measures the same subtree
+	// several times (flex basis, hypothetical cross size, line distribution)
+	// and each probe is a full recursive layout. compute is a pure function of
+	// (node, input) inside a pass, so hits are exact.
+	probeCache [][]probeEntry
 
 	// Per-node scratch for the flexbox item list and its wrapped lines.
 	// A node's flex layout never recurses into itself, so one arena per
@@ -77,6 +78,33 @@ type Tree struct {
 	itemPtrs     [][]*item
 	flexLineSlab [][]flexLine
 	flexLinePtrs [][]*flexLine
+
+	// childSlab is per-node storage for children lists. SetChildren copies
+	// into it, so callers can reuse their slice (the window keeps a stack of
+	// child ids while building a frame) and every container allocates only
+	// when its child count grows.
+	childSlab [][]Node
+
+	// minContentCache memoizes automaticMinMainSize/minContentMainSize per
+	// pass. The flexbox algorithm asks for an item's automatic minimum, whose
+	// recursive min-content walk also asks for every descendant's; without the
+	// memo the same subtrees are re-walked once per ancestor (O(depth * nodes)
+	// per frame). Entries carry the pass id so storage is reused without
+	// clearing every node's slice.
+	pass            uint32
+	minContentCache [][]minContentEntry
+}
+
+// minContentEntry is one memoized automatic-minimum result. Only the pass
+// number, the inputs the container min-content walk actually reads, and the
+// result are stored; entries from an older pass are overwritten in place.
+// (crossInner/crossDef/available only affect measured leaves, which
+// automaticMinMainSize returns before reaching the walk.)
+type minContentEntry struct {
+	pass       uint32
+	mainIsWide bool
+	mainParent float32
+	result     float32
 }
 
 // scratchFor returns node idx's reusable scratch slice with length n,
@@ -96,14 +124,26 @@ func scratchFor[T any](arena *[][]T, idx, n int) []T {
 
 // measureKey is a memo entry: one node measured with one input.
 type measureKey struct {
-	node  Node
 	known SizeDimension
 	avail AvailableSpace
 }
 
+type measureEntry struct {
+	pass   uint32
+	key    measureKey
+	result SizeResult
+}
+
+type probeEntry struct {
+	pass uint32
+	key  probeKey
+	out  layoutOutput
+}
+
 // NewTree creates an empty tree.
 func NewTree() *Tree {
-	return &Tree{absCache: map[Node]Layout{}, measureCache: map[measureKey]SizeResult{}, probeCache: map[probeKey]layoutOutput{}}
+	// pass starts at 1 so zero-valued pass stamps never match.
+	return &Tree{pass: 1}
 }
 
 // Reset discards all nodes and cached results while retaining storage for
@@ -127,9 +167,29 @@ func (t *Tree) Reset() {
 }
 
 func (t *Tree) clearCaches() {
-	clear(t.absCache)
-	clear(t.measureCache)
-	clear(t.probeCache)
+	t.pass++
+	if t.pass == 0 {
+		// Wrapped: invalidate every entry so no stale pass can match.
+		for i := range t.absPass {
+			t.absPass[i] = 0
+		}
+		for i := range t.minContentCache {
+			for j := range t.minContentCache[i] {
+				t.minContentCache[i][j].pass = 0
+			}
+		}
+		for i := range t.measureCache {
+			for j := range t.measureCache[i] {
+				t.measureCache[i][j].pass = 0
+			}
+		}
+		for i := range t.probeCache {
+			for j := range t.probeCache[i] {
+				t.probeCache[i][j].pass = 0
+			}
+		}
+		t.pass = 1
+	}
 }
 
 // NewNode appends a node with the given style.
@@ -163,12 +223,15 @@ func (t *Tree) NewLeafMeasured(style Style, m Measured) Node {
 	return n
 }
 
-// SetChildren replaces a node's children.
+// SetChildren replaces a node's children. The list is copied into per-node
+// storage, so the caller keeps ownership of its slice.
 func (t *Tree) SetChildren(node Node, children []Node) {
 	for _, c := range t.children[node] {
 		t.parent[c] = c
 	}
-	t.children[node] = children
+	slab := scratchFor(&t.childSlab, int(node), len(children))
+	copy(slab, children)
+	t.children[node] = slab
 	for _, c := range children {
 		t.parent[c] = node
 	}
@@ -191,8 +254,9 @@ func (t *Tree) Layout(node Node) Layout { return t.layouts[node] }
 // accumulating parent-chain locations, memoized per layout pass (
 // LayoutEngine.layout_bounds).
 func (t *Tree) AbsoluteBounds(node Node) Layout {
-	if l, ok := t.absCache[node]; ok {
-		return l
+	idx := int(node)
+	if idx < len(t.absPass) && t.absPass[idx] == t.pass {
+		return t.absVals[idx]
 	}
 	l := t.layouts[node]
 	if p := t.parent[node]; p != node {
@@ -200,7 +264,12 @@ func (t *Tree) AbsoluteBounds(node Node) Layout {
 		l.X += pl.X
 		l.Y += pl.Y
 	}
-	t.absCache[node] = l
+	for len(t.absPass) <= idx {
+		t.absPass = append(t.absPass, 0)
+		t.absVals = append(t.absVals, Layout{})
+	}
+	t.absPass[idx] = t.pass
+	t.absVals[idx] = l
 	return l
 }
 
@@ -221,12 +290,6 @@ func (t *Tree) Remove(node Node) {
 // ComputeLayout runs layout for the subtree rooted at root.
 func (t *Tree) ComputeLayout(root Node, available AvailableSpace) {
 	t.clearCaches()
-	// Keep ComputeLayout usable on zero-valued trees, too.
-	if t.absCache == nil {
-		t.absCache = map[Node]Layout{}
-		t.measureCache = map[measureKey]SizeResult{}
-		t.probeCache = map[probeKey]layoutOutput{}
-	}
 	compute(t, root, layoutInput{
 		known:       SizeDimension{Width: AutoDimension(), Height: AutoDimension()},
 		parentStyle: nil,
@@ -320,10 +383,10 @@ func compute(t *Tree, node Node, input layoutInput, isRoot bool) layoutOutput {
 	// exist to REWRITE the subtree's stored layouts at the final sizes,
 	// which a hit would skip (see layoutInput.commit).
 	if !isRoot && !input.commit {
-		key := probeKey{node: node, known: input.known, avail: input.available,
+		key := probeKey{known: input.known, avail: input.available,
 			parentStyle: input.parentStyle, forceRelative: input.forceRelative,
 			stretchCross: input.stretchCross}
-		if out, ok := t.probeCache[key]; ok {
+		if out, ok := t.probeLookup(node, key); ok {
 			return out
 		}
 		var out layoutOutput
@@ -335,7 +398,7 @@ func compute(t *Tree, node Node, input layoutInput, isRoot bool) layoutOutput {
 		default:
 			out = t.computeBlock(node, style, input)
 		}
-		t.probeCache[key] = out
+		t.probeStore(node, key, out)
 		return out
 	}
 
@@ -352,12 +415,47 @@ func compute(t *Tree, node Node, input layoutInput, isRoot bool) layoutOutput {
 // probeKey identifies one memoized container compute (see Tree.probeCache).
 // parentStyle participates because the root default path reads it.
 type probeKey struct {
-	node          Node
 	known         SizeDimension
 	avail         AvailableSpace
 	parentStyle   *Style
 	forceRelative bool
 	stretchCross  bool
+}
+
+// probeLookup returns a memoized container compute for (node, key) in the
+// current pass. Entries are per node and reused across passes.
+func (t *Tree) probeLookup(node Node, key probeKey) (layoutOutput, bool) {
+	idx := int(node)
+	if idx >= len(t.probeCache) {
+		return layoutOutput{}, false
+	}
+	for i := range t.probeCache[idx] {
+		e := &t.probeCache[idx][i]
+		if e.pass != t.pass {
+			return layoutOutput{}, false
+		}
+		if e.key == key {
+			return e.out, true
+		}
+	}
+	return layoutOutput{}, false
+}
+
+// probeStore records a container compute, reusing an entry from an older
+// pass in place so steady-state frames allocate nothing.
+func (t *Tree) probeStore(node Node, key probeKey, out layoutOutput) {
+	idx := int(node)
+	for len(t.probeCache) <= idx {
+		t.probeCache = append(t.probeCache, nil)
+	}
+	entries := t.probeCache[idx]
+	for i := range entries {
+		if entries[i].pass != t.pass {
+			entries[i] = probeEntry{pass: t.pass, key: key, out: out}
+			return
+		}
+	}
+	t.probeCache[idx] = append(entries, probeEntry{pass: t.pass, key: key, out: out})
 }
 
 // orderCounter assigns document order for stable hit testing.

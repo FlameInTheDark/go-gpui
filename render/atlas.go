@@ -4,6 +4,7 @@ import (
 	"image"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/FlameInTheDark/go-gpui/geometry"
 )
@@ -59,6 +60,10 @@ type Atlas struct {
 	keys     map[AtlasKey]AtlasTile
 	nextTile uint32
 	dirty    []DirtyRegion
+	// gen counts tile-invalidating events (page prune remaps, removals).
+	// Callers that cache AtlasTiles across calls (the window glyph cache)
+	// compare it to detect remapped texture indices without taking mu.
+	gen atomic.Uint64
 	// clock is a monotonically increasing access counter; lastUsed records
 	// the clock value at each key's most recent use (LRU eviction).
 	clock    uint64
@@ -211,6 +216,7 @@ func (a *Atlas) Remove(key AtlasKey) {
 	defer a.mu.Unlock()
 	delete(a.keys, key)
 	delete(a.lastUsed, key)
+	a.gen.Add(1)
 }
 
 // AtlasStaleAccesses is the number of atlas accesses after which an unused
@@ -280,6 +286,9 @@ func (a *Atlas) pruneTexturesLocked(kind AtlasKind) int {
 		}
 	}
 	a.textures[kind] = newTexs
+	// Surviving tiles moved to new texture indices: any tile cached outside
+	// the atlas is now stale.
+	a.gen.Add(1)
 	// Rebuilding the GPU mirror: every surviving page is fully dirty.
 	for i := range newTexs {
 		a.dirty = append(a.dirty, DirtyRegion{Kind: kind, TextureIndex: i, NewTexture: true,
@@ -325,6 +334,14 @@ func (a *Atlas) Len() int {
 	return len(a.keys)
 }
 
+// Generation returns the tile-invalidating generation: it increments every
+// time tiles are removed or texture indices are remapped (page prune), so a
+// cached [AtlasTile] from an older generation must not be trusted. Reading it
+// is lock-free.
+func (a *Atlas) Generation() uint64 {
+	return a.gen.Load()
+}
+
 // LastUsedAt reports the LRU clock value of a key (0 when absent).
 func (a *Atlas) LastUsedAt(key AtlasKey) uint64 {
 	a.mu.Lock()
@@ -341,6 +358,9 @@ func (a *Atlas) RemoveLRU(n int) int {
 		k := len(a.keys)
 		a.keys = map[AtlasKey]AtlasTile{}
 		a.lastUsed = map[AtlasKey]uint64{}
+		if k > 0 {
+			a.gen.Add(1)
+		}
 		return k
 	}
 	type kv struct {
@@ -360,6 +380,9 @@ func (a *Atlas) RemoveLRU(n int) int {
 		delete(a.keys, e.key)
 		delete(a.lastUsed, e.key)
 		evicted++
+	}
+	if evicted > 0 {
+		a.gen.Add(1)
 	}
 	return evicted
 }

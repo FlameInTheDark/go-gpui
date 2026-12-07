@@ -223,6 +223,7 @@ const (
 	slotCtxDrawInstanced          = 21
 	slotCtxRSSetState             = 43
 	slotCtxRSSetViewports         = 44
+	slotCtxCopyResource           = 47
 	slotCtxUpdateSubresource      = 48
 	slotCtxClearRenderTargetView  = 50
 	slotCtxClearDepthStencilView  = 53

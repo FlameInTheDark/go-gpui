@@ -96,7 +96,9 @@ const (
 
 	d3d11UsageDefault   = 0
 	d3d11UsageDynamic   = 2
+	d3d11UsageStaging   = 3
 	d3d11CPUAccessWrite = 0x10000
+	d3d11CPUAccessRead  = 0x20000
 
 	d3d11BindVertexBuffer   = 0x1
 	d3d11BindShaderResource = 0x8
@@ -107,6 +109,7 @@ const (
 	d3d11ResourceMiscBufferStructured = 0x40
 
 	d3d11MapWriteDiscard = 4
+	d3d11MapRead         = 1
 
 	d3d11ClearDepth = 0x1 // D3D11_CLEAR_DEPTH
 
@@ -446,8 +449,17 @@ type d3d11Renderer struct {
 	gamma gammaRenderingParameters
 
 	width, height int
-	semanticPOS   [8]byte // "POSITION\0"
+	semanticPOS   [9]byte // "POSITION\0"
 
+	// Offscreen rendering (tests and GPU benchmarks): the same pipeline draws
+	// into a texture instead of a swap-chain back buffer. swapChain stays 0,
+	// Render skips Present, and readPixels copies the texture through a
+	// staging resource.
+	offscreen     bool
+	targetTex     uintptr
+	stageTex      uintptr
+	stageWidth    int
+	stageHeight   int
 	scratchUpload []byte
 }
 
@@ -500,7 +512,7 @@ func newD3D11RendererWithDriver(driver uintptr, hwnd syscall.Handle, width, heig
 		transparent: transparent,
 		gamma:       newGammaRenderingParameters(),
 	}
-	copy(r.semanticPOS[:], "POSITION")
+	copy(r.semanticPOS[:], "POSITION\x00")
 
 	if transparent {
 		if err := r.createCompositionSwapChain(hwnd, driver, width, height); err != nil {
@@ -634,6 +646,129 @@ func (r *d3d11Renderer) createBackbuffer() error {
 		return err
 	}
 	return nil
+}
+
+// createOffscreenTarget allocates the offscreen render target (RGBA8 so the
+// readback pixels match the software renderer's byte order without a swizzle).
+func (r *d3d11Renderer) createOffscreenTarget() error {
+	desc := d3d11Texture2DDesc{
+		Width: uint32(r.width), Height: uint32(r.height),
+		MipLevels: 1, ArraySize: 1,
+		Format:     dxgiFormatR8G8B8A8UNorm,
+		SampleDesc: dxgiSampleDesc{Count: 1, Quality: 0},
+		Usage:      d3d11UsageDefault,
+		BindFlags:  d3d11BindRenderTarget,
+	}
+	var tex uintptr
+	if err := devCreateTexture2D(r.device, &desc, nil, &tex); err != nil {
+		return err
+	}
+	if err := devCreateRenderTargetView(r.device, tex, nil, &r.rtv); err != nil {
+		comRelease(tex)
+		return err
+	}
+	r.targetTex = tex
+	return nil
+}
+
+// newOffscreenD3D11Renderer creates a renderer that draws into an offscreen
+// texture instead of a window swap chain. It is the execution harness for GPU
+// tests and benchmarks: the same pipeline, instance buffers, atlas uploads and
+// draw calls as the production path, with readback instead of Present. Returns
+// an error when no device (hardware or WARP) is available so callers can skip.
+func newOffscreenD3D11Renderer(width, height int) (*d3d11Renderer, error) {
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("d3d11: offscreen size %dx%d is invalid", width, height)
+	}
+	if err := procD3D11CreateDevice.Find(); err != nil {
+		return nil, fmt.Errorf("d3d11.dll unavailable: %w", err)
+	}
+	drivers, ok := rendererDriver("")
+	if !ok {
+		return nil, fmt.Errorf("d3d11: GPU rendering disabled")
+	}
+	var lastErr error
+	for _, driver := range drivers {
+		r := &d3d11Renderer{
+			width: width, height: height,
+			offscreen: true,
+			gamma:     newGammaRenderingParameters(),
+		}
+		copy(r.semanticPOS[:], "POSITION\x00")
+		var fl uint32 = featureLevel11_0
+		var device, context uintptr
+		if hr, _, _ := procD3D11CreateDevice.Call(
+			0, // default adapter
+			driver,
+			0, // no software rasterizer handle
+			0, // flags
+			uintptr(unsafe.Pointer(&fl)), 1,
+			d3d11SDKVersion,
+			uintptr(unsafe.Pointer(&device)),
+			0, // no feature level out
+			uintptr(unsafe.Pointer(&context)),
+		); int32(hr) < 0 {
+			lastErr = fmt.Errorf("d3d11: D3D11CreateDevice(driver %d) failed: 0x%08x", uint(driver), uint32(hr))
+			continue
+		}
+		r.device, r.context = device, context
+		if err := r.createOffscreenTarget(); err != nil {
+			r.Close()
+			lastErr = err
+			continue
+		}
+		if err := r.createDepthBuffer(); err != nil {
+			r.Close()
+			lastErr = err
+			continue
+		}
+		if err := r.createPipeline(); err != nil {
+			r.Close()
+			lastErr = err
+			continue
+		}
+		return r, nil
+	}
+	return nil, lastErr
+}
+
+// readPixels copies the offscreen target through a staging texture and
+// returns straight RGBA rows (top-down). It blocks until the GPU work that
+// produced the frame has completed, so a benchmark that calls it measures GPU
+// execution rather than submission.
+func (r *d3d11Renderer) readPixels() ([]byte, int, int, error) {
+	if !r.offscreen || r.targetTex == 0 {
+		return nil, 0, 0, fmt.Errorf("d3d11: renderer has no offscreen target")
+	}
+	if r.stageTex == 0 || r.stageWidth != r.width || r.stageHeight != r.height {
+		comRelease(r.stageTex)
+		r.stageTex = 0
+		desc := d3d11Texture2DDesc{
+			Width: uint32(r.width), Height: uint32(r.height),
+			MipLevels: 1, ArraySize: 1,
+			Format:     dxgiFormatR8G8B8A8UNorm,
+			SampleDesc: dxgiSampleDesc{Count: 1, Quality: 0},
+			Usage:      d3d11UsageStaging,
+			CPUAccess:  d3d11CPUAccessRead,
+		}
+		if err := devCreateTexture2D(r.device, &desc, nil, &r.stageTex); err != nil {
+			return nil, 0, 0, err
+		}
+		r.stageWidth, r.stageHeight = r.width, r.height
+	}
+	ctxCopyResource(r.context, r.stageTex, r.targetTex)
+	var mapped d3d11MappedSubresource
+	if err := ctxMap(r.context, r.stageTex, 0, d3d11MapRead, 0, &mapped); err != nil {
+		return nil, 0, 0, err
+	}
+	defer ctxUnmap(r.context, r.stageTex, 0)
+	rowBytes := r.width * 4
+	out := make([]byte, rowBytes*r.height)
+	src := unsafe.Slice((*byte)(mapped.pData), int(mapped.RowPitch)*r.height)
+	for y := 0; y < r.height; y++ {
+		copy(out[y*rowBytes:(y+1)*rowBytes], src[y*int(mapped.RowPitch):y*int(mapped.RowPitch)+rowBytes])
+	}
+	return out, r.width, r.height, nil
 }
 
 // createDepthBuffer allocates the depth attachment for the opaque pre-pass.
@@ -1244,8 +1379,13 @@ func (r *d3d11Renderer) Render(scene *render.Scene, version uint64, atlas *rende
 	// SyncInterval 1 locks every frame to the display's refresh rate
 	// (the compositor's vblank); GPUI_VSYNC=0 presents immediately for
 	// benchmarking.
-	if err := scPresent(r.swapChain, r.presentInterval(), 0); err != nil {
-		return fmt.Errorf("present swap chain: %w", err)
+	//
+	// An offscreen renderer (tests/benchmarks) has no swap chain: the draws
+	// above target a texture and the caller reads it back explicitly.
+	if r.swapChain != 0 {
+		if err := scPresent(r.swapChain, r.presentInterval(), 0); err != nil {
+			return fmt.Errorf("present swap chain: %w", err)
+		}
 	}
 	return nil
 }
@@ -1396,6 +1536,19 @@ func (r *d3d11Renderer) resize(width, height int) error {
 	if width == r.width && height == r.height {
 		return nil
 	}
+	if r.offscreen {
+		comRelease(r.rtv)
+		r.rtv = 0
+		comRelease(r.targetTex)
+		r.targetTex = 0
+		r.releaseDepth()
+		r.width, r.height = width, height
+		if err := r.createOffscreenTarget(); err != nil {
+			r.width, r.height = 0, 0
+			return err
+		}
+		return r.createDepthBuffer()
+	}
 	// The immediate context retains its own reference to the old RTV. DXGI
 	// rejects ResizeBuffers unless both that reference and ours are released.
 	ctxOMSetRenderTargetsDSV(r.context, 0, nil, 0)
@@ -1418,6 +1571,9 @@ func (r *d3d11Renderer) resize(width, height int) error {
 // Close releases every GPU object.
 func (r *d3d11Renderer) Close() {
 	comRelease(r.rtv)
+	comRelease(r.targetTex)
+	comRelease(r.stageTex)
+	r.targetTex, r.stageTex = 0, 0
 	r.releaseDepth()
 	comRelease(r.tileSRV)
 	comRelease(r.tileBuf)

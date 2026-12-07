@@ -38,3 +38,19 @@ func (f *Framebuffer) Draw(scene *render.Scene, atlas *render.Atlas, width, heig
 func (f *Framebuffer) Snapshot(scene *render.Scene, atlas *render.Atlas, width, height int) *render.RenderImage {
 	return f.paint(scene, atlas, width, height).Image()
 }
+
+// Paint rasterizes a scene into the shared framebuffer without producing an
+// image. The pixels stay valid until the next Paint; callers that need a
+// frame buffer to keep (headless Image/PNG) convert lazily with Image.
+func (f *Framebuffer) Paint(scene *render.Scene, atlas *render.Atlas, width, height int) {
+	f.paint(scene, atlas, width, height)
+}
+
+// Image converts the most recently painted frame into a new, independent
+// image. It returns nil when nothing has been painted.
+func (f *Framebuffer) Image() *render.RenderImage {
+	if f.raster == nil {
+		return nil
+	}
+	return f.raster.Image()
+}

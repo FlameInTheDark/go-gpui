@@ -183,6 +183,15 @@ type Window struct {
 	layoutTree      *layout.Tree
 	layoutBoundsMap map[LayoutID]geometry.Bounds[geometry.Pixels]
 	pendingChildren [][]LayoutID
+	// glyphCache is a direct-mapped cache of atlas glyph tiles (see
+	// PaintGlyphScaled): text painting looks up one tile per glyph, and the
+	// atlas map+mutex cost dominated text-heavy frames.
+	glyphCache [glyphCacheSize]glyphCacheEntry
+	// childNodeScratch is a stack of layout node ids used while building one
+	// frame's containers. RequestLayout recurses depth-first, so a parent
+	// reserves its child range before recursing (the children append above it)
+	// and hands the slice to SetChildren, which copies it into the tree.
+	childNodeScratch []layout.Node
 
 	// Draw environment stacks.
 	idPath         idPathStack
@@ -748,20 +757,22 @@ func (w *Window) WithElementIDPath(path GlobalElementId, f func()) {
 //
 // The type's contribution is cached per instantiation: deriving it costs a
 // reflect.TypeOf + Type.String + FNV hash on every call, and this runs for
-// every stateful element on every frame.
-var stateTypeHashes sync.Map // map[reflect.Type]uint64
+// every stateful element on every frame. The cache is a plain map: element
+// state is only touched on the UI goroutine (draw and input dispatch both run
+// there by contract), so no synchronization is needed.
+var stateTypeHashes = map[reflect.Type]uint64{}
 
 func stateTypeHash[S any]() uint64 {
 	t := reflect.TypeOf((*S)(nil)).Elem()
-	if h, ok := stateTypeHashes.Load(t); ok {
-		return h.(uint64)
+	if h, ok := stateTypeHashes[t]; ok {
+		return h
 	}
 	h := fnvOffset64
 	name := t.String()
 	for i := 0; i < len(name); i++ {
 		h = (h ^ uint64(name[i])) * fnvPrime64
 	}
-	stateTypeHashes.Store(t, h)
+	stateTypeHashes[t] = h
 	return h
 }
 
@@ -847,12 +858,21 @@ func UpdateElementStateAt[S any](w *Window, gid GlobalElementId, build func() S,
 // Elements call this from their RequestLayout method.
 func (w *Window) RequestLayout(st style.Style, children []Element) LayoutID {
 	node := LayoutID(w.layoutTree.NewNode(LayoutStyleOf(st, w.RemSize(), w.ScaleFactor())))
-	var childNodes []layout.Node
-	for _, child := range children {
-		childNode := w.requestLayoutElement(child)
-		childNodes = append(childNodes, layout.Node(childNode))
+	// Reserve the parent's range on the shared stack, then fill it as each
+	// child is laid out. Child recursion appends above the reserved range, so
+	// the parent's positions stay valid; SetChildren copies the slice into the
+	// tree (the stack is truncated before returning).
+	start := len(w.childNodeScratch)
+	var zero layout.Node
+	for range children {
+		w.childNodeScratch = append(w.childNodeScratch, zero)
 	}
-	w.layoutTree.SetChildren(layout.Node(node), childNodes)
+	slots := w.childNodeScratch[start:]
+	for i, child := range children {
+		slots[i] = layout.Node(w.requestLayoutElement(child))
+	}
+	w.layoutTree.SetChildren(layout.Node(node), slots)
+	w.childNodeScratch = w.childNodeScratch[:start]
 	w.currentElementNode = node
 	return node
 }
@@ -1009,6 +1029,7 @@ func (w *Window) Draw() {
 	clear(w.elementBounds)
 	clear(w.layoutBoundsMap)
 	w.pendingChildren = nil
+	w.childNodeScratch = w.childNodeScratch[:0]
 	w.prepaintKeyContexts = nil
 	w.nextFrameKeyContexts = nil
 

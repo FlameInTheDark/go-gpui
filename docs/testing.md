@@ -316,6 +316,20 @@ A headless benchmark measures layout, shaping and software rasterization. It
 does not measure GPU presentation, vsync or the OS compositor. Use it to compare
 code changes, not to predict a window's frames per second.
 
+The repository's frame benchmarks (`gpui/frame_bench_test.go`) include a core
+variant that stubs out presentation, so a regression can be attributed to
+layout/text or to rasterization. The GPU submission layer and the Direct3D 11
+pipeline have their own benchmarks and tests; the latter render offscreen and
+read the pixels back, so no window is needed:
+
+```sh
+go test ./render -run '^$' -bench 'BenchmarkBuildGpuFrame' -benchmem
+go test ./platform/windows -run 'TestD3D11Offscreen' -v
+go test ./platform/windows -run '^$' -bench 'BenchmarkD3D11' -benchmem
+```
+
+The Direct3D 11 tests skip when no device (hardware or WARP) is available.
+
 Run the suite:
 
 ```sh

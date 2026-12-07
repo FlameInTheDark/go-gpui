@@ -3,6 +3,7 @@ package gpui
 import (
 	"fmt"
 	"image"
+	"math"
 
 	gc "github.com/FlameInTheDark/go-gpui/color"
 	"github.com/FlameInTheDark/go-gpui/geometry"
@@ -236,16 +237,52 @@ func (w *Window) PaintGlyph(origin geometry.Point[geometry.Pixels], fontID text.
 	w.PaintGlyphScaled(origin, fontID, glyphID, fontSize, color, 1)
 }
 
+// glyphCacheSize is the per-window glyph tile cache size (power of two for
+// mask indexing). Text painting resolves one tile per glyph; the atlas
+// map+mutex lookup cost several percent of every text-heavy frame.
+const glyphCacheSize = 1024
+
+// glyphCacheEntry is one direct-mapped glyph tile cache slot. Entries are
+// validated by the atlas generation: a prune remap or removal bumps it and
+// every entry goes stale at once.
+type glyphCacheEntry struct {
+	gen   uint64
+	key   render.AtlasKey
+	tile  render.AtlasTile
+	valid bool
+}
+
+func glyphCacheIndex(k render.AtlasKey) int {
+	h := uint64(k.FontID+1) * 0x9E3779B97F4A7C15
+	h ^= uint64(k.GlyphID) * 0xC2B2AE3D27D4EB4F
+	h ^= uint64(math.Float32bits(k.FontSize)) * 0x165667B19E3779F9
+	h ^= uint64(math.Float32bits(k.ScaleFactor)) * 0x85EBCA77C2B2AE63
+	h ^= uint64(k.SubpixelX) | uint64(k.SubpixelY)<<8
+	h ^= h >> 29
+	h *= 0xBF58476D1CE4E5B9
+	h ^= h >> 32
+	return int(h & (glyphCacheSize - 1))
+}
+
+func (w *Window) glyphTileLookup(key render.AtlasKey) (render.AtlasTile, bool) {
+	e := &w.glyphCache[glyphCacheIndex(key)]
+	if e.valid && e.gen == w.atlas.Generation() && e.key == key {
+		return e.tile, true
+	}
+	return render.AtlasTile{}, false
+}
+
+func (w *Window) glyphTileStore(key render.AtlasKey, tile render.AtlasTile) {
+	e := &w.glyphCache[glyphCacheIndex(key)]
+	*e = glyphCacheEntry{gen: w.atlas.Generation(), key: key, tile: tile, valid: true}
+}
+
 // PaintGlyphScaled paints a glyph with its horizontal extent multiplied by
 // scaleX. It implements the width part of font-stretch/FontWidth: the glyph
 // bitmap is stretched horizontally, while advance widths are scaled in the
 // shaper. scaleX <= 0 is treated as 1.
 func (w *Window) PaintGlyphScaled(origin geometry.Point[geometry.Pixels], fontID text.FontID, glyphID uint32, fontSize geometry.Pixels, color gc.Hsla, scaleX float32) {
 	if w.text == nil {
-		return
-	}
-	face := w.text.Face(fontID)
-	if face == nil {
 		return
 	}
 	scale := w.ScaleFactor()
@@ -264,27 +301,36 @@ func (w *Window) PaintGlyphScaled(origin geometry.Point[geometry.Pixels], fontID
 		SubpixelX:   uint8(subpixelX * 4),
 		ScaleFactor: scale,
 	}
-	var bearingX, bearingY float32
-	tile, err := w.atlas.GetOrInsert(tileKey, func() (render.TileContent, error) {
-		px := fontSize.AsF32() * scale
-		gw, gh, bx, by, mask := text.RasterizeGlyph(face, uint16(glyphID), px, subpixelX)
-		if gw == 0 || gh == 0 {
-			return render.TileContent{Size: geometry.SizeDevice(0, 0)}, nil
+	tile, ok := w.glyphTileLookup(tileKey)
+	if !ok {
+		face := w.text.Face(fontID)
+		if face == nil {
+			return
 		}
-		// Bearing is stored on the tile so cache hits keep it
-		// (AtlasTile.offset).
-		return render.TileContent{
-			Size:   geometry.SizeDevice(int32(gw), int32(gh)),
-			Pixels: mask,
-			Offset: geometry.Point[geometry.DevicePixels]{
-				X: geometry.DevicePx(int32(bx)),
-				Y: geometry.DevicePx(int32(by)),
-			},
-		}, nil
-	})
-	if err != nil || tile.Bounds.Size.Width.AsI32() == 0 {
-		return
+		var err error
+		tile, err = w.atlas.GetOrInsert(tileKey, func() (render.TileContent, error) {
+			px := fontSize.AsF32() * scale
+			gw, gh, bx, by, mask := text.RasterizeGlyph(face, uint16(glyphID), px, subpixelX)
+			if gw == 0 || gh == 0 {
+				return render.TileContent{Size: geometry.SizeDevice(0, 0)}, nil
+			}
+			// Bearing is stored on the tile so cache hits keep it
+			// (AtlasTile.offset).
+			return render.TileContent{
+				Size:   geometry.SizeDevice(int32(gw), int32(gh)),
+				Pixels: mask,
+				Offset: geometry.Point[geometry.DevicePixels]{
+					X: geometry.DevicePx(int32(bx)),
+					Y: geometry.DevicePx(int32(by)),
+				},
+			}, nil
+		})
+		if err != nil || tile.Bounds.Size.Width.AsI32() == 0 {
+			return
+		}
+		w.glyphTileStore(tileKey, tile)
 	}
+	var bearingX, bearingY float32
 	if scaleX <= 0 {
 		scaleX = 1
 	}

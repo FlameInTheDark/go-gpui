@@ -283,9 +283,12 @@ func TestResetDiscardsPreviousLayoutAndMeasurements(t *testing.T) {
 	build(100, true)
 	approxF(t, "first leaf width", tree.AbsoluteBounds(leaf).Width, 100)
 	tree.Reset()
-	if tree.nextNode != 0 || len(tree.absCache)+len(tree.measureCache)+len(tree.probeCache) != 0 {
-		t.Fatal("reset left node IDs or cached results from the previous pass")
+	if tree.nextNode != 0 {
+		t.Fatal("reset left node IDs from the previous pass")
 	}
+	// Pass-stamped caches keep storage but must never validate a result from
+	// the previous pass; the rebuilt tree below proves that (it would report
+	// the old 100px leaf width otherwise).
 	if tree.measure[:cap(tree.measure)][leaf] != nil {
 		t.Fatal("reset retained the old measure closure")
 	}

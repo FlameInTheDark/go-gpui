@@ -64,11 +64,11 @@ const DefaultTooltipShowDelay = 500
 
 // Div is the container element with interactivity.
 type Div struct {
-	// st always points at style. Keeping the refinement inline saves one
-	// heap object per div; a gallery frame creates thousands of them, and
-	// nearly every one is styled.
+	// st is the style refinement, allocated lazily by [Div.StyleRef] on the
+	// first styling call. Keeping it out of the struct saves ~1KB of zeroing
+	// on every unstyled div (spacers, layout-only containers); styled divs pay
+	// one allocation, the same object the embedded field used to be.
 	st       *style.StyleRefinement
-	style    style.StyleRefinement
 	children []gpui.Element
 	id       gpui.ElementId
 
@@ -167,22 +167,49 @@ type Div struct {
 	// div's accessibility node.
 	a11yActions []a11yActionReg
 
-	// currentHitbox carries prepaint state to paint.
-	currentHitbox gpui.Hitbox
-	// scrollableHitbox marks the frame's hitbox as belonging to a scroll
+	// hitboxes carries prepaint-computed hitboxes to paint. Most divs never
+	// insert one (needsHitbox gates it), so the pair lives behind a lazily
+	// allocated pointer instead of ~200B inline on every div.
+	hitboxes *divHitboxes
+}
+
+// divHitboxes is the cold per-frame carry from prepaint to paint.
+type divHitboxes struct {
+	// current is this frame's inserted hitbox (zero when none was inserted).
+	current gpui.Hitbox
+	// scrollable marks the frame's hitbox as belonging to a scroll
 	// container (scroll_offset.is_some).
-	scrollableHitbox gpui.Hitbox
+	scrollable gpui.Hitbox
+}
+
+func (d *Div) hitboxState() *divHitboxes {
+	if d.hitboxes == nil {
+		d.hitboxes = &divHitboxes{}
+	}
+	return d.hitboxes
+}
+
+func (d *Div) currentHitbox() gpui.Hitbox {
+	if d.hitboxes == nil {
+		return gpui.Hitbox{}
+	}
+	return d.hitboxes.current
 }
 
 // NewDiv creates a div.
 func NewDiv() *Div {
-	d := &Div{}
-	d.st = &d.style
-	return d
+	return &Div{}
 }
 
-// StyleRef returns the refinement (for generated forwarders).
-func (d *Div) StyleRef() *style.StyleRefinement { return d.st }
+// StyleRef returns the refinement (for generated forwarders), allocating it
+// on first use. Reads that tolerate an unstyled div (Refine, needsHitbox)
+// check d.st directly instead.
+func (d *Div) StyleRef() *style.StyleRefinement {
+	if d.st == nil {
+		d.st = &style.StyleRefinement{}
+	}
+	return d.st
+}
 
 // ID sets the element id (enables stateful handlers).
 func (d *Div) ID(id gpui.ElementId) *Div {
@@ -237,7 +264,7 @@ func (d *Div) FocusStyle(f func(s *style.StyleRefinement)) *Div {
 // interpolate from the previously painted colors over t.DurationMS with
 // t.Easing instead of snapping.
 func (d *Div) Transition(t style.Transition) *Div {
-	d.st.SetTransition(t)
+	d.StyleRef().SetTransition(t)
 	return d
 }
 
@@ -464,7 +491,7 @@ func (d *Div) TooltipShowDelay(ms int64) *Div {
 // the hovered request each frame and applies it through the platform.
 func (d *Div) Cursor(c style.MouseCursor) *Div {
 	cs := c.ToCursorStyle()
-	d.st.MouseCursor = &cs
+	d.StyleRef().MouseCursor = &cs
 	return d
 }
 
@@ -1058,7 +1085,7 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 			behavior = gpui.HitboxBlockMouse
 		}
 		if d.needsHitbox() || d.isScrollContainer() {
-			d.currentHitbox = w.InsertKeyedHitbox(bounds, behavior, d.id.HitboxKey())
+			d.hitboxState().current = w.InsertKeyedHitbox(bounds, behavior, d.id.HitboxKey())
 		}
 
 		// Clamp the scroll offset to the content extent (
@@ -1096,7 +1123,7 @@ func (d *Div) prepaintInner(w *gpui.Window, bounds geometry.Bounds[geometry.Pixe
 			if d.scrollHandle != nil {
 				d.scrollHandle.sync(state.scrollOffset, scrollSize, bounds.Size)
 			}
-			d.scrollableHitbox = d.currentHitbox
+			d.hitboxState().scrollable = d.hitboxState().current
 		}
 		scrollOffset = state.scrollOffset
 	})
@@ -1191,7 +1218,7 @@ func (d *Div) paintInner(w *gpui.Window) {
 	gpui.UseElementState(w, func() interactiveState {
 		return interactiveState{}
 	}, func(state *interactiveState) {
-		hitbox := d.currentHitbox
+		hitbox := d.currentHitbox()
 		st := d.computeStyle(w, state, &hitbox)
 		// State-change color transition (style.Transition): animates
 		// hover/active colors and yields the interpolated text color
@@ -1661,7 +1688,7 @@ func (d *Div) paintListeners(w *gpui.Window, state *interactiveState, hitbox gpu
 				d.onScroll(e, w)
 			}
 		})
-	} else if d.isScrollContainer() && d.scrollableHitbox.ID == hitbox.ID {
+	} else if d.isScrollContainer() && d.hitboxes != nil && d.hitboxes.scrollable.ID == hitbox.ID {
 		// Default scroll behavior: translate the offset, clamp to the
 		// content extent; propagation continues (does not stop
 		// it here, so outer containers can scroll remaining distance).

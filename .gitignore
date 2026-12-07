@@ -1,2 +1,18 @@
 tool-results/
 /node_modules/
+
+# Build artifacts (example/test binaries land in the repo root)
+/*.exe
+/*.dll
+*.test
+coverage.out
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.opencode/skills/
+.gortex/
+AGENTS.md
+opencode.json

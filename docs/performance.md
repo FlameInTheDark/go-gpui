@@ -24,13 +24,38 @@ window's frames per second.
 The built-in benchmarks:
 
 ```sh
-go test ./render -run '^$' -bench 'BenchmarkSoftware' -benchmem
-go test ./text -run '^$' -bench 'BenchmarkLayoutLineEditor|BenchmarkWorkspaceFrame' -benchmem
+# Frame phases: full headless draw vs. the same frame with presentation
+# stubbed out (layout + text + prepaint + paint + scene only).
+go test ./gpui -run '^$' -bench 'BenchmarkFrame' -benchmem
+
+# Element construction and style setters (the per-frame tree rebuild).
+go test ./elements -run '^$' -bench 'BenchmarkDiv|BenchmarkText' -benchmem
+go test ./style -run '^$' -bench 'BenchmarkStyle' -benchmem
+
+# Layout algorithms, including the nested-flex scaling curve.
+go test ./layout -run '^$' -bench 'BenchmarkFlex' -benchmem
+
+# Software rasterizer and GPU instance packing (scene -> batches).
+go test ./render -run '^$' -bench 'BenchmarkSoftware|BenchmarkBuildGpuFrame' -benchmem
+
+# Text shaping, cache hits and misses (uses the system fonts on every OS).
+go test ./text -run '^$' -bench 'BenchmarkLayoutLine|BenchmarkWorkspaceFrame' -benchmem
+
+# Real Direct3D 11 execution: offscreen target, readback, parity with software.
+# Skips when no D3D11 device (hardware or WARP) is available.
+go test ./platform/windows -run 'TestD3D11Offscreen' -v
+go test ./platform/windows -run '^$' -bench 'BenchmarkD3D11' -benchmem
 ```
 
 Use `-count=3` or more, and record `B/op` and `allocs/op` alongside time. A
 change that trades time for allocations can look better in one run and worse in
 a real application.
+
+`BenchmarkFrame*` comes in two forms: the plain one draws through the headless
+backend (software rasterization included) and the `Core` one stubs out
+presentation, which is how you tell a layout/text regression from a rasterizer
+regression. The headless backend materializes its image lazily, so a draw that
+is never read back (`Image`/`PNG`) no longer pays the full-buffer conversion.
 
 For a profile of your own UI:
 
@@ -105,6 +130,12 @@ change identity unnecessarily.
 Shaping is the dominant cost in text-heavy interfaces. Shape only visible
 lines; a virtualized list is the intended pattern for long documents.
 
+Glyph tiles are cached per window (`PaintGlyphScaled` keeps a direct-mapped
+cache keyed by font, glyph, size and subpixel offset, validated against the
+atlas generation), so steady-state text costs a cache probe per glyph rather
+than an atlas map lookup and lock. The cache invalidates wholesale when the
+atlas prunes pages (`render.Atlas.Generation`).
+
 ### Scene building
 
 Paint appends primitives. This is usually cheap compared with layout and text,
@@ -135,6 +166,31 @@ On Wayland the choice is automatic in the same way: Vulkan presents the frame
 when the loader and a driver are available, and `wl_shm` software buffers take
 over otherwise. `GPUI_RENDERER=software` forces the shared-memory path, and
 `GPUI_VSYNC=0` disables the FIFO present mode there as well.
+
+### The GPU path
+
+The GPU submission layer is backend-independent: `render.BuildGpuFrameInto`
+turns a scene into per-kind instance lists and batches, and the backends only
+upload and draw them. `BenchmarkBuildGpuFrame*` measures that CPU cost (it runs
+everywhere, with zero allocations after warm-up). Batch counts, cursor bases,
+depth assignment, instance rows and sprite UVs are pinned by
+`render/gpu_test.go`.
+
+On Windows the actual Direct3D 11 pipeline can be exercised without a window:
+`newOffscreenD3D11Renderer` creates a device, renders the same scene into a
+texture and reads it back. `TestD3D11Offscreen*` checks solid quads, atlas
+sprite sampling and GPU-vs-software agreement; `BenchmarkD3D11*` separates
+recording/upload/draw submission from GPU execution plus readback. These skip
+when no device (hardware or WARP) is available, so they are safe in CI.
+
+```sh
+go test ./platform/windows -run 'TestD3D11Offscreen' -v
+go test ./platform/windows -run '^$' -bench 'BenchmarkD3D11' -benchmem
+```
+
+If a GPU frame looks wrong but the software frame is correct, run the parity
+test first: it compares the two implementations of the shader math on the same
+scene and reports the mean and maximum channel difference.
 
 ## Lists and large content
 
